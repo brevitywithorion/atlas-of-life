@@ -27,6 +27,7 @@ import { apartKm } from "./expressions";
 import { visibleAt, type Dated } from "./time";
 import { cameraAtFrame, createGlobeTour, selectTourStops, tourCandidates } from "./tour";
 import { attachSky } from "./sky";
+import { frameClearOf, type Box, type Insets } from "./framing";
 import type { Theme } from "../theme";
 import { isOpeningView, type Action, type AtlasState, type Timeline } from "../state/atlas-state";
 import type { Store } from "../state/store";
@@ -73,6 +74,8 @@ export async function createMap(
   container: HTMLElement,
   store: Store,
   onView: (message: string, zoom: number, visibleIds: string[]) => void,
+  /** Where the selected place's caption lies over the map, once it is drawn. */
+  captionBox: () => Box | undefined,
   signal: AbortSignal,
 ): Promise<Atlas> {
   const media = matchMedia("(prefers-reduced-motion: reduce)");
@@ -453,40 +456,72 @@ export async function createMap(
     };
     revealFrame = requestAnimationFrame(frame);
   }
-  const fly = (bounds: LngLatBoundsLike, maxZoom: number, clearance = 0) => {
+  /** The part of the map the title and controls leave free. */
+  const openFrame = (clearance = 0): Insets => {
+    // Upright, a phone stacks the directory above the timeline.
+    const stacked = innerWidth <= 700 && innerHeight >= innerWidth;
+    return {
+      top: stacked ? 125 : 110,
+      bottom: stacked ? 190 : 100 + clearance,
+      left: 40,
+      right: 40,
+    };
+  };
+  const flyTo = ({ center, zoom }: Pick<maplibregl.CameraOptions, "center" | "zoom">) => {
     finishIgnition();
     stopped = true;
-    const camera = map.cameraForBounds(bounds, {
-      padding: {
-        top: innerWidth > 700 ? 110 : 125,
-        bottom: innerWidth > 700 ? 100 + clearance : 190,
-        left: 40,
-        right: 40,
-      },
-      maxZoom,
+    map.flyTo({
+      center,
+      zoom,
+      pitch: 0,
+      bearing: 0,
+      speed: 0.72,
+      curve: 1.5,
+      easing: ease,
+      animate: !media.matches,
     });
-    if (camera)
-      map.flyTo({
-        ...camera,
-        pitch: 0,
-        bearing: 0,
-        speed: 0.72,
-        curve: 1.5,
-        easing: ease,
-        animate: !media.matches,
-      });
   };
-  const flyToPlace = (id: string) => {
+  const fly = (bounds: LngLatBoundsLike, maxZoom: number, padding = openFrame()) => {
+    const camera = map.cameraForBounds(bounds, { padding, maxZoom });
+    if (camera) flyTo(camera);
+  };
+  /** The last place flown to and the camera that framed it. */
+  let framed: { id: string; center: maplibregl.LngLat; zoom: number } | undefined;
+  /** A place at city zoom, clear of its caption. */
+  const placeCamera = (id: string) => {
     const target = homes.find((candidate) => candidate.id === id) ?? places.find((place) => place.id === id);
     if (!target) return;
     const [x, y] = target.coordinates;
-    fly(
+    const { width, height } = canvas.getBoundingClientRect();
+    // A box this small always fits, so the zoom is the same however little room is left.
+    const camera = map.cameraForBounds(
       [
-        [x - 0.035, y - 0.022],
-        [x + 0.035, y + 0.022],
+        [x - 0.001, y - 0.001],
+        [x + 0.001, y + 0.001],
       ],
-      11,
+      { padding: frameClearOf(openFrame(), { width, height }, captionBox()), maxZoom: 11 },
     );
+    if (!camera?.center || camera.zoom === undefined) return;
+    framed = { id, center: maplibregl.LngLat.convert(camera.center), zoom: camera.zoom };
+    return framed;
+  };
+  const flyToPlace = (id: string) => {
+    const camera = placeCamera(id);
+    if (camera) flyTo(camera);
+  };
+  /** Turning a phone moves the caption; the place it covers follows, unless the viewer has moved on. */
+  const reframePlace = () => {
+    const { subject } = store.getState();
+    if (!framed || touring || subject.kind !== "place" || subject.id !== framed.id) return;
+    const center = map.getCenter();
+    if (
+      Math.abs(map.getZoom() - framed.zoom) > 0.01 ||
+      Math.abs(center.lng - framed.center.lng) > 0.0001 ||
+      Math.abs(center.lat - framed.center.lat) > 0.0001
+    )
+      return;
+    const camera = placeCamera(framed.id);
+    if (camera) map.jumpTo({ center: camera.center, zoom: camera.zoom });
   };
   const frameJourney = (id: string) => {
     const trip = trips.find((candidate) => candidate.id === id);
@@ -508,7 +543,7 @@ export async function createMap(
       ],
       6,
       // Clear of the timeline, so a journey's home is never framed beneath it.
-      40,
+      openFrame(40),
     );
   };
   const flyHome = () => {
@@ -838,6 +873,7 @@ export async function createMap(
     reportCamera();
   });
   map.on("zoomend", refineForZoom);
+  map.on("resize", reframePlace);
   map.on("resize", reportView);
   let hovered: { source: string; id: string | number } | undefined;
   const unhover = () => {

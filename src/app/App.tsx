@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { isMissingTile, places } from "../map/data";
 import type { Atlas } from "../map/create-map";
 import { registerServiceWorker } from "../map/offline";
@@ -85,6 +86,12 @@ export function App() {
           container,
           store,
           (message, zoom, visibleIds) => setViewport({ message, zoom, visibleIds }),
+          () => {
+            // The map hears of a selection before React draws it; draw the
+            // caption now, so what is measured is the new place's.
+            flushSync(() => {});
+            return document.querySelector(".place-caption")?.getBoundingClientRect();
+          },
           abort.signal,
         ),
       )

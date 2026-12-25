@@ -18,6 +18,7 @@ import {
 } from "./browser";
 
 interface Place {
+  coordinates: [number, number];
   id: string;
   label: string;
   date?: string;
@@ -839,6 +840,50 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "history traps",
         0,
         "src/map/create-map.ts: repeat-visit alias restores its city caption without pushing a redirect loop; browser Back returns to the preceding globe route.",
+        "eq",
+      );
+    });
+    await run("interaction.caption-clear", "correctness", async () => {
+      // A phone upright and on its side, a small one on its side, and a tablet.
+      // Reduced motion, so each selection arrives at once.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const covered: string[] = [];
+      let measured = 0;
+      for (const size of [
+        { width: 390, height: 664 },
+        { width: 750, height: 342 },
+        { width: 568, height: 320 },
+        { width: 768, height: 1024 },
+      ]) {
+        await page.setViewportSize(size);
+        await page.goto(url, { waitUntil: "load" });
+        await ready(page);
+        const found = await page.evaluate(async (targets) => {
+          const atlas = (window as unknown as AtlasWindow).__atlas;
+          const covered: string[] = [];
+          for (const { id, coordinates } of targets) {
+            atlas.select(id);
+            // The caption must be on screen before it can cover anything.
+            await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+            if (!document.querySelector(".place-caption")) covered.push(`${id} (no caption)`);
+            const point = atlas.map.project(coordinates);
+            const element = document.elementFromPoint(point.x, point.y);
+            if (!element?.closest(".map"))
+              covered.push(`${id} (${element?.className || (element?.tagName ?? "off screen")})`);
+          }
+          return covered;
+        }, places);
+        measured += places.length;
+        covered.push(...found.map((place) => `${place} at ${size.width}x${size.height}`));
+      }
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      record(
+        "interaction.caption-clear",
+        "correctness",
+        measured ? covered.length : 1,
+        "covered places",
+        0,
+        `A selected place stays clear of its caption and the controls; measured ${measured} selections; covered: ${covered.join(", ") || "none"}.`,
         "eq",
       );
     });
