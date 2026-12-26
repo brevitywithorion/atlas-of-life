@@ -28,8 +28,20 @@ export function Caption() {
   // A home is also a place under the same ID; the home caption speaks for both.
   const home = selected ? homeById.get(selected) : undefined;
   const place = home ? undefined : places.find((p) => p.id === selected);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef<string | null>(null);
+  // Opening the caption, or choosing another place outside it, focuses its close
+  // control. Moving on from within leaves focus on the control that was used, so
+  // it can be pressed again, or on the heading once that control is gone.
   useEffect(() => {
-    if (selected) closeButton.current?.focus({ preventScroll: true });
+    const opening = shown.current === null;
+    shown.current = selected;
+    if (!selected) return;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active.matches(":disabled");
+    if (!opening && lost) heading.current?.focus({ preventScroll: true });
+    else if (opening || !active?.closest(".place-caption"))
+      closeButton.current?.focus({ preventScroll: true });
   }, [selected]);
   const select = (id: string) => store.dispatch({ type: "select", id });
   const dismiss = () => store.dispatch({ type: "deselect" });
@@ -91,7 +103,7 @@ export function Caption() {
         >
           ×
         </button>
-        <h2>{place.label}</h2>
+        <h2 ref={heading} tabIndex={-1}>{place.label}</h2>
         <p id="place-geography">
           {(() => {
             const geography = captionGeography(
@@ -265,7 +277,7 @@ export function Caption() {
           ×
         </button>
         <p className="caption-kicker">Home</p>
-        <h2>{home.label}</h2>
+        <h2 ref={heading} tabIndex={-1}>{home.label}</h2>
         <p id="place-geography">{countryName(home.country)}</p>
         {home.since && (
           <p className="visit-dates">

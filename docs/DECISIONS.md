@@ -82,4 +82,4 @@ Dependabot raises security updates only; version updates would be noise for a on
 
 ## Accessibility
 
-Every control has an accessible name, a keyboard path and a visible focus ring; axe runs in full verification on every surface. Repeated-visit aliases replace their canonical hash instead of pushing history, so Back never traps. Escape closes what is open and returns focus to where it came from.
+Every control has an accessible name, a keyboard path and a visible focus ring; axe runs in full verification on every surface. Repeated-visit aliases replace their canonical hash instead of pushing history, so Back never traps. Escape closes what is open and returns focus to where it came from. Stepping inside a caption leaves focus on the control that was used, because moving it to Close, as opening does, would turn a second Enter into closing.
