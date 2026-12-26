@@ -1022,6 +1022,47 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("interaction.numbers-landscape", "correctness", async () => {
+      const problems: string[] = [];
+      for (const size of [
+        { width: 750, height: 342 },
+        { width: 568, height: 320 },
+      ]) {
+        await page.setViewportSize(size);
+        await page.goto(url, { waitUntil: "load" });
+        await ready(page);
+        await page.getByRole("button", { name: "By the numbers", exact: true }).click();
+        const panel = page.getByRole("region", { name: "By the numbers", exact: true });
+        await panel.waitFor({ state: "visible" });
+        const found = await panel.evaluate((element) => {
+          const inView = (target: Element) => {
+            const box = target.getBoundingClientRect();
+            const frame = element.getBoundingClientRect();
+            const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return (
+              box.top >= Math.max(0, frame.top) &&
+              box.bottom <= Math.min(innerHeight, frame.bottom) &&
+              top !== null && target.contains(top)
+            );
+          };
+          const totals = [...element.querySelectorAll(".stats-totals > div")].filter(inView).length;
+          element.scrollTop = element.scrollHeight;
+          return { totals, close: inView(element.querySelector(".icon-button")!) };
+        });
+        if (found.totals !== 6) problems.push(`${found.totals} of 6 totals at ${size.width}x${size.height}`);
+        if (!found.close) problems.push(`no close button after scrolling at ${size.width}x${size.height}`);
+      }
+      await page.setViewportSize(viewport);
+      record(
+        "interaction.numbers-landscape",
+        "correctness",
+        problems.length,
+        "problems",
+        0,
+        `On a phone on its side the numbers show all six totals and keep their close button; problems: ${problems.join(", ") || "none"}.`,
+        "eq",
+      );
+    });
     await run("visual.mobile", "visual", async () => {
       await page.setViewportSize({ width: 375, height: 844 });
       await page.evaluate(() => {
