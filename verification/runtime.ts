@@ -1012,6 +1012,36 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
       );
       await page.keyboard.press("Escape");
     });
+    await run("interaction.timeline-link", "correctness", async () => {
+      // Dates without a position of their own: the thumb rests on the last one
+      // reached, and the ticks are lit as far as the thumb.
+      const problems: string[] = [];
+      await page.goto(url, { waitUntil: "load" });
+      await ready(page);
+      const count = await page.locator(".timeline-ticks i").count();
+      for (const [query, wanted] of [
+        ["through=2019-01-01", { text: "Through Jan 2019", thumb: 0, lit: 0 }],
+        ["through=2020-12-24", { text: "Through Dec 2020", thumb: 1, lit: 2 }],
+        ["through=2020-08-01&mode=only", { text: "During Aug 2020", thumb: 1, lit: 2 }],
+        ["through=2099-01-01", { text: "Through Jan 2099", thumb: count - 1, lit: count }],
+      ] as const) {
+        await page.goto(`${url}#/?${query}`);
+        await page.locator(`#through[aria-valuetext="${wanted.text}"]`).waitFor();
+        const thumb = Number(await page.locator("#through").inputValue());
+        const lit = await page.locator(".timeline-ticks i.lit").count();
+        if (thumb !== wanted.thumb || lit !== wanted.lit)
+          problems.push(`${wanted.text}: thumb ${thumb} of ${count}, ${lit} ticks lit`);
+      }
+      record(
+        "interaction.timeline-link",
+        "correctness",
+        problems.length,
+        "problems",
+        0,
+        `A link to a date between visits agrees on thumb, ticks and label; problems: ${problems.join("; ") || "none"}.`,
+        "eq",
+      );
+    });
     await run("interaction.alias-history", "correctness", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);

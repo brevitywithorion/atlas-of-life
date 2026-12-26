@@ -462,6 +462,26 @@ describe("label anchors and pointer bands", () => {
   });
 });
 describe("time predicate and hash routes", () => {
+  it("places any date on the timeline, between, before and after its positions", async () => {
+    const { timelineIndex, visibleAt } = await import("../src/map/time.ts");
+    const dates = ["2024-04-12", "2025-05-03", "2025-05-24", "2025-07-01"];
+    expect(timelineIndex(dates, null, "cumulative")).toBe(4);
+    expect(dates.map((date) => timelineIndex(dates, date, "cumulative"))).toEqual([0, 1, 2, 3]);
+    expect(dates.map((date) => timelineIndex(dates, date, "only"))).toEqual([0, 1, 2, 3]);
+    expect(timelineIndex(dates, "2025-05-20", "cumulative")).toBe(1);
+    expect(timelineIndex(dates, "2030-01-01", "cumulative")).toBe(3);
+    expect(timelineIndex(dates, "2019-01-01", "cumulative")).toBe(-1);
+    // During lights the whole month, so the thumb belongs on a visit in it.
+    expect(timelineIndex(dates, "2025-05-01", "only")).toBe(1);
+    expect(timelineIndex(dates, "2025-05-01", "cumulative")).toBe(0);
+    expect(timelineIndex(dates, "2025-06-15", "only")).toBe(2);
+    expect(timelineIndex([], "2025-06-15", "only")).toBe(-1);
+    // Up to the thumb and no further, the dates are the ones the map lights.
+    for (const through of ["2019-01-01", "2024-12-31", "2025-05-23", "2025-05-24", "2026-01-01"])
+      expect(timelineIndex(dates, through, "cumulative")).toBe(
+        dates.filter((date) => visibleAt({ date }, through)).length - 1,
+      );
+  });
   it("lights visits cumulatively by first date and by month when only", async () => {
     const { visibleAt, nights, dateBounds } = await import("../src/map/time.ts");
     const trip = { dateRange: ["2025-06-24", "2025-07-01"] as [string, string] };

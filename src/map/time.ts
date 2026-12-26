@@ -34,6 +34,21 @@ export function visibleAt(
   // Lexical bounds: "-31" exceeds any real day and "-01" precedes it, so no calendar maths.
   return start <= `${month}-31` && end >= `${month}-01` ? 1 : 0;
 }
+/**
+ * Where a date sits on a timeline of sorted dates: the latest one it has
+ * reached, -1 before the first, and one past the last for every visit. A link
+ * can carry any date, also one between two visits or since removed.
+ */
+export function timelineIndex(dates: string[], through: string | null, mode: TimeMode): number {
+  if (through === null) return dates.length;
+  const reached = dates.filter((date) => date <= through).length - 1;
+  if (mode === "cumulative") return reached;
+  // A month is lit as a whole, so a visit later in it is already under way.
+  const month = through.slice(0, 7);
+  if (dates[reached]?.startsWith(month)) return reached;
+  const within = dates.findIndex((date) => date.startsWith(month));
+  return within < 0 ? reached : within;
+}
 /** Whole nights between the range endpoints; undefined for single days and open ranges. */
 export function nights(visit: Dated): number | undefined {
   if (!visit.dateRange || !visit.dateRange[0] || !visit.dateRange[1]) return undefined;
