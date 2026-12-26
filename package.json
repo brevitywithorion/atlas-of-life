@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "verify": "node verification/entry.mjs",
     "record": "tsx scripts/record.ts",
+    "verify:published": "tsx verification/published.ts",
     "verify:approve": "tsx verification/approve.ts",
     "verify:hosting": "tsx verification/hosting.ts",
     "social": "tsx scripts/build-social.ts",

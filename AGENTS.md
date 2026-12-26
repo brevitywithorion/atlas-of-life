@@ -59,6 +59,8 @@ verification/         The verification harness and its fixtures.
   run.ts / entry.mjs    `npm run verify` orchestration; writes verification/report.json.
   contracts.test.ts     Unit contracts (Vitest). boundaries, framing, recording and state tests too.
   runtime.ts / browser.ts / server.ts   Full-mode Playwright choreography, a11y, network audit.
+  output.ts / check.ts  Budgets, privacy and integrity of a build, for the fixture and the owner's.
+  published.ts          `npm run verify:published`: those checks on the owner's build in dist/.
   payload.ts            Publication allowlist audit of everything shipped to the browser.
   style.ts              Style layer/continuity checks.
   budgets.json          Size and performance budgets.
@@ -67,7 +69,7 @@ verification/         The verification harness and its fixtures.
   fixtures/             Fictional visits, geocache and preview basemap used by all verification.
 docs/                 GUIDE (operating reference), DATA (authoring), DECISIONS (settled choices),
                       ROADMAP (what is next), ATTRIBUTION, and assets/ (README logo and screenshots).
-.github/workflows/deploy.yml   Quick verification on ubuntu-latest, PR comment, Pages deploy.
+.github/workflows/deploy.yml   Quick verification and the owner's audited build on ubuntu-latest, PR comment, Pages deploy.
 .github/workflows/dependabot-agent.yml   Claude reviews and fixes Dependabot security updates.
 .github/dependabot.yml   Security updates only.
 ```
@@ -94,6 +96,7 @@ The browser never imports `data/` or `scripts/config.ts`; it reads only `src/gen
 | `npm run lint` | ESLint (flat config, typescript-eslint). |
 | `npx tsc --noEmit` | Type check (no script alias; quick verification runs it). Needs `src/generated/` to exist, so run `npm run generate` once on a fresh clone. |
 | `npm run verify -- --quick` | The CI gate: lint, types, unit, fixture build, style, payload, budgets. Must finish in < 60 s. |
+| `npm run verify:published` | Audit the owner's build in `dist/`: privacy, integrity, budgets. CI runs it after the quick gate and deploys exactly that build. |
 | `npm run verify` | Full run: runtime, a11y, performance, visual diffs. Local only; needs Chromium and a real GPU. Never in CI. |
 | `npm run verify:approve` | Writes visual baselines. Only when a pixel change is intended **and** the human asked for it. |
 | `npm run add -- CC City YYYY-MM-DD[..YYYY-MM-DD]` | Append a visit and geocode it (needs `NOMINATIM_CONTACT`). |
@@ -136,6 +139,6 @@ Before proposing a change as done, run at least `npm test`, `npm run lint`, `npx
 ## Environment gotchas
 
 - The committed preview basemap (`verification/fixtures/basemap.pmtiles`, copied to `public/tiles/` on first generate) covers only global z0–3 and six small city windows. It is enough for the app and verification, not for `npm run record`, which needs global z0–6 (`npm run basemap:build`).
-- Full verification needs real GPU acceleration; software renderers fail performance gates on purpose. Hosted CI runs only `--quick`; the full run is always local, and there is no CI runner for it by decision. Pixel changes ship with baselines the maintainer approved locally.
+- Full verification needs real GPU acceleration; software renderers fail performance gates on purpose. Hosted CI runs `--quick` and `verify:published`; the full run is always local, and there is no CI runner for it by decision. Pixel changes ship with baselines the maintainer approved locally.
 - `npm run record` and full verification both use fixed ports (4180 for the recorder); don't run them concurrently.
 - Nominatim requires a real contact in `NOMINATIM_CONTACT` and at most one request per 1.1 s. Don't bulk-refresh the geocache.

@@ -96,18 +96,19 @@ Find a current source at [Protomaps builds](https://maps.protomaps.com/builds); 
 
 ```sh
 npm run verify -- --quick      # the CI gate: lint, types, unit, fixture build, style, payload, budgets
+npm run build && npm run verify:published   # privacy, integrity and budgets of your own build
 npm run verify                 # full run: runtime, a11y, performance, visual diffs; local, needs a GPU
 npm run verify:approve         # write visual baselines, only for an intended pixel change
 npm run verify -- --set-baseline
 ```
 
-Quick mode runs in under a minute on hosted Linux and gates deployment. Full mode serves the fixture under `/atlas/`, uses pinned Chromium, DPR and viewport, traces real camera choreographies, audits network origins, tests keyboard paths and reduced motion, runs axe and compares six exact PNGs. It needs real GPU acceleration; software renderers fail the performance gates on purpose. It never runs in CI: run it locally before merging a change that touches rendering, motion or pixels, and commit the approved baselines. `verification/report.json` holds every measured gate, threshold and delta; diff images go to `verification/artifacts/`. Missing output or baselines fail. Only `verify:approve` writes baselines.
+Quick mode runs in under a minute on hosted Linux and gates deployment. `verify:published` audits what is in `dist/` against `data/visits.ts` with the same checks the fixture build passes, and gates deployment too. Full mode serves the fixture under `/atlas/`, uses pinned Chromium, DPR and viewport, traces real camera choreographies, audits network origins, tests keyboard paths and reduced motion, runs axe and compares six exact PNGs. It needs real GPU acceleration; software renderers fail the performance gates on purpose. It never runs in CI: run it locally before merging a change that touches rendering, motion or pixels, and commit the approved baselines. `verification/report.json` holds every measured gate, threshold and delta; diff images go to `verification/artifacts/`. Missing output or baselines fail. Only `verify:approve` writes baselines.
 
 Fixture verification (`ATLAS_FIXTURE=1`) uses fictional visits and committed boundaries and forbids every download.
 
 ## Deployment
 
-The workflow runs quick verification on every push and pull request, comments the objective table on same-repository pull requests, and deploys `main` to GitHub Pages. Set repository variables `VITE_BASEMAP_URL` and `VITE_TILE_ORIGINS`; the deploy job fails without the URL. `VITE_SITE_URL` is derived from the Pages URL so Open Graph tags are absolute; `npm run social` renders the 1200×630 card they reference. A Cloudflare Pages job is commented alongside.
+On every push and pull request the workflow runs quick verification, then builds your own atlas as it is published and audits it, so a visit that cannot be built fails before it is merged. It comments the objective table on same-repository pull requests. On `main` it deploys the audited files to GitHub Pages. Set repository variables `VITE_BASEMAP_URL` and `VITE_TILE_ORIGINS`, not variables of the `github-pages` environment, which the build cannot see; on `main` the build fails without the URL. `VITE_SITE_URL` is derived from the Pages URL so Open Graph tags are absolute; `npm run social` renders the 1200×630 card they reference. A Cloudflare Pages job is commented alongside.
 
 The build injects a strict CSP: scripts, fonts and styles from self, only explicit tile origins for connections, a same-origin module worker for MapLibre, no inline script except the hashed theme boot. MapLibre itself ships as three ES module files under `assets/maplibre-<hash>/`, served as they are so the page and the worker share one download; viewers need a browser with WebGL2. Deploy over HTTP(S), not `file://`. `_headers` gives hashed assets a one-year immutable policy and marks `sw.js` no-cache on hosts that honour it; GitHub Pages does not, so use an immutable remote archive there. Never gzip a PMTiles object at the CDN.
 
