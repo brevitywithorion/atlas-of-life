@@ -801,6 +801,19 @@ kbd {
   border: 1px solid var(--accent);
   font-size: var(--text-sm);
 }
+.map-error p {
+  margin: 0;
+}
+.map-error button {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-height: 44px;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 @keyframes caption-in {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
