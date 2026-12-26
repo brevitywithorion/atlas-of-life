@@ -3,6 +3,10 @@ const ATTEMPTS = 3;
 /** PMTiles' complaint about a 200 that carries the whole archive instead of the range asked for. */
 const isWholeArchive = (error: unknown) =>
   error instanceof Error && error.message.includes("HTTP Byte Serving");
+/** A request that got no answer, or one the host may give differently in a moment. */
+const isPassing = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof Error && /^Bad response code: (429|5)/.test(error.message));
 /**
  * The archive, read past the browser's HTTP cache and asked again when a
  * ranged request is answered with the whole file. WebKit loses the Range
@@ -10,7 +14,7 @@ const isWholeArchive = (error: unknown) =>
  * archive's host does, so a repeat goes straight to the address behind the
  * redirect. PMTiles keeps a failed header or directory for the life of the
  * page, so one such answer that got through would leave the map without a
- * basemap until a reload.
+ * basemap until a reload. A request the network dropped is repeated too.
  */
 export class ArchiveSource extends FetchSource {
   /** The published address; `url` moves to the one behind its redirect after a failure. */
@@ -63,13 +67,16 @@ export class ArchiveSource extends FetchSource {
         // A signed address behind a redirect expires; it is then looked up again.
         const expired =
           asked !== this.address && error instanceof Error && error.message.startsWith("Bad response code: 4");
-        if (attempt === ATTEMPTS || signal?.aborted || !(isWholeArchive(error) || expired)) throw error;
+        const misread = isWholeArchive(error) || expired;
+        if (attempt === ATTEMPTS || signal?.aborted || !(misread || isPassing(error))) throw error;
+        if (misread) {
+          // From here on requests use `cache: "reload"`, which also replaces a bad entry.
+          this.mustReload = true;
+          if (this.url === asked) await this.locate();
+        }
       } finally {
         signal?.removeEventListener("abort", cancel);
       }
-      // From here on requests use `cache: "reload"`, which also replaces a bad entry.
-      this.mustReload = true;
-      if (this.url === asked) await this.locate();
       // Only a repeat of the very same request gains from a pause.
       if (this.url === asked)
         await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));

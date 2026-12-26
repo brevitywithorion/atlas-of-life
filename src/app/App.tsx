@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { isMissingTile, places } from "../map/data";
+import { places } from "../map/data";
 import type { Atlas } from "../map/create-map";
 import { registerServiceWorker } from "../map/offline";
 import { escapeTarget } from "../state/atlas-state";
@@ -79,6 +79,17 @@ export function App() {
     const abort = new AbortController();
     let controller: Atlas | undefined;
     const container = host.current;
+    const report = (error: unknown) => {
+      if (error === null) {
+        // The message is about to go; focus must not go with its button.
+        if (document.activeElement?.closest(".map-error"))
+          controller?.map.getCanvas().focus({ preventScroll: true });
+        return setFailed(false);
+      }
+      if (reloadForStaleBuild(error)) return;
+      console.error(error);
+      setFailed(true);
+    };
     // The map module brings MapLibre with it; importing it here, after the
     // first render, lets the title and controls paint while it downloads.
     void import("../map/create-map")
@@ -87,6 +98,7 @@ export function App() {
           container,
           store,
           (message, zoom, visibleIds) => setViewport({ message, zoom, visibleIds }),
+          report,
           () => {
             // The map hears of a selection before React draws it; draw the
             // caption now, so what is measured is the new place's.
@@ -104,20 +116,11 @@ export function App() {
         controller = value;
         setAtlas(value);
         value.map.once("idle", startOfflineShell);
-        value.map.on("error", (event) => {
-          // Outside the detail windows the map falls back to coarser tiles.
-          if (isMissingTile(event.error)) return;
-          if (reloadForStaleBuild(event.error)) return;
-          console.error(event.error);
-          setFailed(true);
-        });
       })
       .catch((error) => {
         if (abort.signal.aborted) return;
         startOfflineShell();
-        if (reloadForStaleBuild(error)) return;
-        console.error(error);
-        setFailed(true);
+        report(error);
       });
     return () => {
       abort.abort();

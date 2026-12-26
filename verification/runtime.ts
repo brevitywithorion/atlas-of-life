@@ -725,6 +725,84 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("network.recovery", "correctness", async () => {
+      // Its own context: the failures are intended, and must not count as browser errors.
+      const shakyContext = await browser!.newContext({
+        viewport,
+        deviceScaleFactor: 1,
+        locale: "en-GB",
+        timezoneId: "UTC",
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      // tsx names the helpers it ships into the page; give them the function they call.
+      await shakyContext.addInitScript("globalThis.__name = (value) => value");
+      const shaky = await shakyContext.newPage();
+      shaky.setDefaultTimeout(10_000);
+      const dropped = { tile: 0, borders: 0 };
+      let down = false;
+      await shaky.route("**/*.pmtiles", (route) => {
+        // The header comes first; the request after it is a directory or a tile.
+        const first = route.request().headers().range?.startsWith("bytes=0-");
+        if (!down && (first || dropped.tile > 0)) return route.continue();
+        dropped.tile++;
+        return route.abort();
+      });
+      let fine = "";
+      await shaky.route("**/regions-fine*", async (route) => {
+        if (dropped.borders++ === 0) return route.abort();
+        const response = await route.fetch();
+        fine = JSON.stringify(await response.json());
+        return route.fulfill({ response });
+      });
+      await shaky.goto(url, { waitUntil: "load" });
+      const alert = shaky.getByRole("alert");
+      const started = Date.now();
+      while (!fine && Date.now() - started < 10_000) await shaky.waitForTimeout(100);
+      await ready(shaky);
+      // MapLibre never answers getData() once a load has failed.
+      const refined = fine && await shaky.evaluate(async () => {
+        const source = (window as unknown as AtlasWindow).__atlas.map.getSource("regions");
+        return JSON.stringify(await (source as import("maplibre-gl").GeoJSONSource).getData());
+      });
+      const brief = await alert.count();
+      // A longer outage is reported. It ends when the browser is back online, or on request.
+      const basemap: number[] = [];
+      for (const [center, end] of [
+        [[10, 50], () => shaky.evaluate(() => void dispatchEvent(new Event("online")))],
+        [[100, 20], () => shaky.getByRole("button", { name: "Try again" }).click()],
+      ] as [[number, number], () => Promise<void>][]) {
+        down = true;
+        await shaky.evaluate((to) => {
+          (window as unknown as AtlasWindow).__atlas.map.jumpTo({ center: to, zoom: 3 });
+        }, center);
+        await alert.waitFor();
+        down = false;
+        await end();
+        await alert.waitFor({ state: "detached" });
+        await ready(shaky);
+        basemap.push(
+          await shaky.evaluate(
+            () =>
+              (window as unknown as AtlasWindow).__atlas.map
+                .queryRenderedFeatures()
+                .filter((feature) => feature.source === "basemap" && feature.sourceLayer === "water").length,
+          ),
+        );
+      }
+      const lasting = await alert.count();
+      await shakyContext.close();
+      record(
+        "network.recovery",
+        "correctness",
+        brief + lasting === 0 && fine !== "" && refined === fine && basemap.every((count) => count > 0) ? 0 : 1,
+        "errors",
+        0,
+        `After one dropped tile and one dropped geometry request ${brief} alerts remained and fine borders were ${fine !== "" && refined === fine ? "" : "not "}drawn; after two outages ${lasting} alerts remained, with ${basemap.join(" and ")} water features drawn.`,
+        "eq",
+      );
+    });
     await run("a11y.numbers", "a11y", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);

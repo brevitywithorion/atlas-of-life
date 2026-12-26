@@ -45,6 +45,8 @@ src/                  Browser application.
   map/create-map.ts     MapLibre setup, feature state, LOD swaps; follows the store and dispatches to it.
   map/expressions.ts    Zoom bands and paint-expression helpers shared with build-style.ts.
   map/framing.ts        Keeps a selected place clear of its caption on small screens.
+  map/archive.ts        The PMTiles source: asks again after a dropped or misread range.
+  map/patience.ts       Pauses between attempts, cut short when the browser is back online.
   map/time.ts           Timeline predicate and dateBounds (shared with scripts/config.ts).
   map/tour.ts           In-app tour; shares shots with the recorder.
   map/text.ts           Diacritic folding and slugs (shared with authoring).
