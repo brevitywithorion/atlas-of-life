@@ -96,7 +96,7 @@ The browser never imports `data/` or `scripts/config.ts`; it reads only `src/gen
 | `npm run lint` | ESLint (flat config, typescript-eslint). |
 | `npx tsc --noEmit` | Type check (no script alias; quick verification runs it). Needs `src/generated/` to exist, so run `npm run generate` once on a fresh clone. |
 | `npm run verify -- --quick` | The CI gate: lint, types, unit, fixture build, style, payload, budgets. Must finish in < 60 s. |
-| `npm run verify:published` | Audit the owner's build in `dist/`: privacy, integrity, budgets. CI runs it after the quick gate and deploys exactly that build. |
+| `npm run verify:published` | Audit the owner's build in `dist/`: privacy, integrity, budgets. CI runs it after the quick gate and again before each deploy. |
 | `npm run verify` | Full run: runtime, a11y, performance, visual diffs. Local only; needs Chromium and a real GPU. Never in CI. |
 | `npm run verify:approve` | Writes visual baselines. Only when a pixel change is intended **and** the human asked for it. |
 | `npm run add -- CC City YYYY-MM-DD[..YYYY-MM-DD]` | Append a visit and geocode it (needs `NOMINATIM_CONTACT`). |

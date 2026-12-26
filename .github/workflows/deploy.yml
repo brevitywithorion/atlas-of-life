@@ -11,16 +11,11 @@ concurrency:
 jobs:
   quick:
     # Hosted Linux runs the static, unit, fixture-build, style and budget gates,
-    # then builds the owner's atlas as it is published and audits that too.
+    # then builds the owner's atlas, so a visit that cannot be built fails here
+    # and not in the deploy. The Dependabot workflow waits for this job by name.
     # Runtime, performance and visual checks need a real GPU and exact platform
     # PNGs, so `npm run verify` is a local step before merging; it never runs here.
-    # The Dependabot workflow waits for this job by its name.
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: read
-    env:
-      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,24 +32,6 @@ jobs:
       - name: Objective table in workflow summary
         if: always()
         run: node scripts/objective-summary.mjs
-      - name: Require published basemap configuration
-        if: env.PUBLISH == 'true'
-        env:
-          VITE_BASEMAP_URL: ${{ vars.VITE_BASEMAP_URL }}
-          VITE_TILE_ORIGINS: ${{ vars.VITE_TILE_ORIGINS }}
-        run: |
-          if [ -z "${VITE_BASEMAP_URL//[[:space:]]/}" ]; then
-            echo "::error::vars.VITE_BASEMAP_URL is unset or empty. Set it as a repository variable: this job sees neither Actions secrets nor the variables of the github-pages environment."
-            exit 1
-          fi
-          if [ -z "${VITE_TILE_ORIGINS//[[:space:]]/}" ]; then
-            echo "::warning::vars.VITE_TILE_ORIGINS is empty; redirect origins will be absent from the connect-src policy."
-          fi
-      - name: Discover Pages deployment base
-        # Only publishing needs it; a fork without Pages still builds.
-        continue-on-error: ${{ env.PUBLISH != 'true' }}
-        uses: actions/configure-pages@v5
-        id: pages
       - name: Keep downloaded boundaries
         # Every file is checked against its checksum in data/sources.json when it is read.
         uses: actions/cache@v4
@@ -63,22 +40,15 @@ jobs:
           key: boundaries-${{ hashFiles('data/sources.json') }}
           restore-keys: boundaries-
       - name: Build the owner's atlas
-        # Pull requests from forks may not see the variables and use the preview basemap.
+        # With the preview basemap: the variables of the published one belong to
+        # the github-pages environment, which only the deploy job enters.
         run: |
           rm -rf dist src/generated
           npm run build
         env:
-          VITE_BASE: ${{ steps.pages.outputs.base_path }}/
-          VITE_SITE_URL: ${{ steps.pages.outputs.base_url && format('{0}/', steps.pages.outputs.base_url) }}
-          VITE_BASEMAP: ${{ vars.VITE_BASEMAP_URL && 'remote' || 'bundled' }}
-          VITE_BASEMAP_URL: ${{ vars.VITE_BASEMAP_URL }}
-          VITE_TILE_ORIGINS: ${{ vars.VITE_TILE_ORIGINS }}
+          VITE_BASEMAP: bundled
       - name: Audit the owner's atlas
         run: npm run verify:published
-      - uses: actions/upload-pages-artifact@v3
-        if: env.PUBLISH == 'true'
-        with:
-          path: dist
   comment:
     needs: quick
     if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -101,7 +71,6 @@ jobs:
             const owner = process.env.QUICK === 'success' || report.summary.fail ? '' : "\n\nThe owner's atlas did not build or did not pass its audit; the workflow run says why.";
             await github.rest.issues.createComment({owner:context.repo.owner,repo:context.repo.repo,issue_number:context.issue.number,body:'Atlas quick verification: '+report.summary.fail+' failures'+owner+'\n\n| Objective | Measured |\n|---|---:|\n'+rows});
   deploy:
-    # Publishes the files the quick job built and audited; nothing is built here.
     needs: quick
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -112,6 +81,47 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Require published basemap configuration
+        env:
+          VITE_BASEMAP_URL: ${{ vars.VITE_BASEMAP_URL }}
+          VITE_TILE_ORIGINS: ${{ vars.VITE_TILE_ORIGINS }}
+        run: |
+          if [ -z "${VITE_BASEMAP_URL//[[:space:]]/}" ]; then
+            echo "::error::vars.VITE_BASEMAP_URL is unset or empty. Actions secrets are a separate namespace and do not populate vars; set it as a repository or environment variable."
+            exit 1
+          fi
+          if [ -z "${VITE_TILE_ORIGINS//[[:space:]]/}" ]; then
+            echo "::warning::vars.VITE_TILE_ORIGINS is empty; redirect origins will be absent from the connect-src policy."
+          fi
+      - name: Discover Pages deployment base
+        uses: actions/configure-pages@v5
+        id: pages
+      - name: Keep downloaded boundaries
+        # Every file is checked against its checksum in data/sources.json when it is read.
+        uses: actions/cache@v4
+        with:
+          path: data/.geocache
+          key: boundaries-${{ hashFiles('data/sources.json') }}
+          restore-keys: boundaries-
+      - name: Build immutable remote archive deployment
+        run: npm run build
+        env:
+          VITE_BASE: ${{ steps.pages.outputs.base_path }}/
+          VITE_SITE_URL: ${{ steps.pages.outputs.base_url }}/
+          VITE_BASEMAP: remote
+          VITE_BASEMAP_URL: ${{ vars.VITE_BASEMAP_URL }}
+          VITE_TILE_ORIGINS: ${{ vars.VITE_TILE_ORIGINS }}
+      - name: Audit exactly what is published
+        run: npm run verify:published
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
       - uses: actions/deploy-pages@v4
         id: deployment
   # Optional second deployment. Uncomment this whole job for Cloudflare Pages.
