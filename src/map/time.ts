@@ -49,6 +49,18 @@ export function timelineIndex(dates: string[], through: string | null, mode: Tim
   const within = dates.findIndex((date) => date.startsWith(month));
   return within < 0 ? reached : within;
 }
+/**
+ * A journey's day trips: the visits made from its stops within its dates. A
+ * second day out to the same town is a second day trip.
+ */
+export const journeyDayTrips = <Visit extends Dated & { from?: string }>(
+  { stops, start, end }: { stops: string[]; start: string; end: string },
+  visits: readonly Visit[],
+): Visit[] =>
+  visits.filter((visit) => {
+    const [day] = dateBounds(visit);
+    return visit.from !== undefined && stops.includes(visit.from) && start <= day && day <= end;
+  });
 /** Whole nights between the range endpoints; undefined for single days and open ranges. */
 export function nights(visit: Dated): number | undefined {
   if (!visit.dateRange || !visit.dateRange[0] || !visit.dateRange[1]) return undefined;

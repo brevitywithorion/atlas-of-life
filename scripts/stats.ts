@@ -1,6 +1,6 @@
 import continentsData from "../data/continents.json";
 import { placeKey } from "../src/map/place-key.ts";
-import { dateBounds, isDated, nights, openEnd, openStart } from "../src/map/time.ts";
+import { dateBounds, isDated, journeyDayTrips, nights, openEnd, openStart } from "../src/map/time.ts";
 import type { Place, PublicHome, PublicVisit } from "./config.ts";
 import { distanceKm, homeAt, type Trip } from "./trips.ts";
 
@@ -228,15 +228,9 @@ export function computeStats(
   }
   if (furthest && furthest.km > 0) milestones.push(furthest);
   const placeById = new Map(places.map((place) => [place.id, place]));
-  // A journey's day trips are the dated day visits made from its stops within its dates.
-  const journeyDayTrips = (trip: Trip) =>
-    dated.filter((visit) => {
-      const [start] = dateBounds(visit);
-      return visit.from && trip.stops.includes(visit.from) && trip.start <= start && start <= trip.end;
-    });
   const journey = trips
     .map((trip) => {
-      const excursions = journeyDayTrips(trip);
+      const excursions = journeyDayTrips(trip, dated);
       return {
         kind: "journey" as const,
         trip: trip.id,
