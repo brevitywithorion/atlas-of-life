@@ -897,6 +897,26 @@ kbd {
   .place-explorer { max-height: calc(100svh - 130px); }
   .place-caption { max-height: calc(100svh - 180px); }
 }
+/* A phone on its side has no room between the title and the timeline, so the
+   numbers take the full height above both, with the way out always in view. */
+@media (max-height: 550px) {
+  .atlas-stats {
+    top: 12px;
+    bottom: 12px;
+    z-index: 5;
+    max-height: none;
+    padding-top: 0;
+    scroll-padding-top: 60px;
+    background: var(--sheet);
+  }
+  .atlas-stats .explorer-heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-top: 8px;
+    background: var(--sheet);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;
