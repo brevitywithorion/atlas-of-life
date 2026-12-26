@@ -621,6 +621,34 @@ describe("journeys", () => {
     ).toHaveLength(1);
   });
 });
+describe("payload audit of JavaScript", () => {
+  const place = { id: "berlin", label: "Berlin", country: "DE", coordinates: [-13.4, 52.5], visitCount: 1 };
+  const home = { id: "home-x", label: "Berlin", country: "DE", city: "Berlin", since: "2024-04-25" };
+  const journey = { id: "trip-x", label: "X", start: "2025-01-01", end: "2025-01-02", stops: ["berlin"] };
+  const pin = { type: "Feature", geometry: { type: "Point", coordinates: [-13.4, 52.5] }, properties: { id: "berlin" } };
+  // The forms Vite gives an imported JSON module, and data inside other code.
+  const forms: Record<string, (value: unknown) => string> = {
+    "a literal": (value) => `const a=${JSON.stringify(value)};export{a};`,
+    "minified keys": (value) => `const a=${JSON.stringify(value).replace(/"(\w+)":/g, "$1:")};export{a};`,
+    "JSON.parse": (value) => `const a=JSON.parse(${JSON.stringify(JSON.stringify(value))});export{a};`,
+    "JSON.parse of a template": (value) => `const a=JSON.parse(\`${JSON.stringify(value)}\`);export{a};`,
+    "an argument in a function": (value) => `const f=()=>({run(){return g(1,[${JSON.stringify(value)}])}});`,
+  };
+  for (const [form, write] of Object.entries(forms))
+    it(`reads ${form}`, () => {
+      const audit = (value: unknown, safe?: Record<string, number[]>) => payloadViolations("a.js", write(value), safe);
+      expect(audit([place, home, journey, pin], { berlin: [-13.4, 52.5] })).toEqual([]);
+      for (const value of [place, home, journey])
+        expect(audit([{ ...value, notes: "private" }]), value.id).toHaveLength(1);
+      expect(audit({ nested: { deep: [{ ...place, address: "Street 1" }] } })).toHaveLength(1);
+      expect(audit([place], { berlin: [-13.4051, 52.5] })).toHaveLength(1);
+      expect(audit([pin], { berlin: [-13.4051, 52.5] })).toHaveLength(1);
+    });
+  it("refuses embedded text it cannot read and leaves runtime data alone", () => {
+    expect(payloadViolations("a.js", "JSON.parse('{secret')")).toHaveLength(1);
+    expect(payloadViolations("a.js", "JSON.parse(text);JSON.parse(read({id:1}))")).toEqual([]);
+  });
+});
 describe("home base", () => {
   const berlinCity = { country: "DE", city: "Berlin" };
   const cache: Cache = {
