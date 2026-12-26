@@ -47,7 +47,7 @@ export function App() {
     zoom: 1.8,
     visibleIds: [],
   });
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const numbersOpen = useAtlas((state) => state.panel === "numbers");
   const subject = useAtlas((state) => state.subject);
   const selected = subject.kind === "place" ? subject.id : null;
@@ -100,23 +100,29 @@ export function App() {
           // Outside the detail windows the map falls back to coarser tiles.
           if (isMissingTile(event.error)) return;
           if (reloadForStaleBuild(event.error)) return;
-          setError(
-            "The map could not load its geographic data. " +
-              event.error.message,
-          );
+          console.error(event.error);
+          setFailed(true);
         });
       })
       .catch((error) => {
         if (abort.signal.aborted) return;
         startOfflineShell();
         if (reloadForStaleBuild(error)) return;
-        setError(String(error));
+        console.error(error);
+        setFailed(true);
       });
     return () => {
       abort.abort();
       controller?.destroy();
     };
   }, [store]);
+  function retry() {
+    // Without a map there is nothing to resume; the address keeps the view.
+    if (!atlas) return location.reload();
+    setFailed(false);
+    atlas.retry();
+    atlas.map.getCanvas().focus({ preventScroll: true });
+  }
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
       const target = event.target;
@@ -170,10 +176,13 @@ export function App() {
             ? `Home, ${home.label}, ${countryName(home.country)}.`
             : viewport.message}
       </p>
-      {error && (
-        <p className="map-error" role="alert">
-          {error}
-        </p>
+      {failed && (
+        <div className="map-error" role="alert">
+          <p>Part of the map did not load. Check your connection, then try again.</p>
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+        </div>
       )}
     </main>
   );

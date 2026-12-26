@@ -1418,23 +1418,58 @@ describe("day and night themes", () => {
     expect(globeRadius(3, 0, 900, 36.87)).toBeGreaterThan(globeRadius(2, 0, 900, 36.87));
   });
 });
-describe("archive cache policy", () => {
-  it("reads past the HTTP cache on WebKit only", async () => {
-    const { bypassesHttpCache } = await import("../src/map/archive.ts");
-    const webkit = [
+describe("archive source", () => {
+  const url = "https://tiles.example/basemap.pmtiles";
+  const slice = () => new Response(new Uint8Array(4), { status: 206 });
+  const whole = () => new Response(new Uint8Array(64), { status: 200, headers: { "Content-Length": "64" } });
+  const answering = (...answers: (() => Response)[]) => {
+    const requests: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push(init);
+      return answers[Math.min(requests.length, answers.length) - 1]!();
+    });
+    return requests;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  it("reads past the HTTP cache in every browser", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    for (const userAgent of [
       "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.0.0 Mobile/15E148 Safari/604.1",
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/140.0 Mobile/15E148 Safari/605.1.15",
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
-    ];
-    const others = [
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
       "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
-      "",
-    ];
-    for (const agent of webkit) expect(bypassesHttpCache(agent), agent).toBe(true);
-    for (const agent of others) expect(bypassesHttpCache(agent), agent).toBe(false);
+    ]) {
+      vi.stubGlobal("navigator", { userAgent });
+      const requests = answering(slice);
+      await new ArchiveSource(url, 0).getBytes(0, 4);
+      expect(requests.map((request) => request.cache), userAgent).toEqual(["no-store"]);
+    }
+  });
+  it("asks again when a range is answered with the whole archive", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const requests = answering(whole, slice);
+    const { data } = await new ArchiveSource(url, 0).getBytes(0, 4);
+    expect(data.byteLength).toBe(4);
+    expect(requests.map((request) => request.cache)).toEqual(["no-store", "reload"]);
+    // The rejected body is the whole archive; its download must stop.
+    expect(requests.map((request) => request.signal!.aborted)).toEqual([true, false]);
+  });
+  it("gives up after three whole answers and never repeats other failures", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const persistent = answering(whole);
+    await expect(new ArchiveSource(url, 0).getBytes(0, 4)).rejects.toThrow("Byte Serving");
+    expect(persistent).toHaveLength(3);
+    const missing = answering(() => new Response(null, { status: 404 }));
+    await expect(new ArchiveSource(url, 0).getBytes(0, 4)).rejects.toThrow("404");
+    expect(missing).toHaveLength(1);
+  });
+  it("stops asking once the tile is no longer wanted", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const tile = new AbortController();
+    const requests = answering(() => {
+      tile.abort();
+      return whole();
+    });
+    await expect(new ArchiveSource(url, 0).getBytes(0, 4, tile.signal)).rejects.toThrow();
+    expect(requests).toHaveLength(1);
   });
 });
