@@ -824,6 +824,59 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("a11y.caption-focus", "a11y", async () => {
+      const errors: string[] = [];
+      const focused = () =>
+        page.evaluate(() => {
+          const active = document.activeElement;
+          return active?.getAttribute("aria-label") ?? active?.textContent ?? "";
+        });
+      const title = () => page.locator(".place-caption h2").innerText();
+      const expectFocus = async (when: string, wanted: string) => {
+        const found = await focused();
+        if (found !== wanted) errors.push(`${when}: ${found || "nothing"} instead of ${wanted}`);
+      };
+      const step = page.locator(".caption-steps span");
+      await page.goto(url, { waitUntil: "load" });
+      await ready(page);
+      await page.evaluate((id) => (window as unknown as AtlasWindow).__atlas.select(id), first);
+      await page.locator(".place-caption").waitFor({ state: "visible" });
+      await expectFocus("opening", "Close place label");
+      // Enter alone walks to either end, where the button that was used is disabled.
+      for (const [name, last, back] of [
+        ["Next visit", places.length, "ArrowLeft"],
+        ["Previous visit", 1, "ArrowRight"],
+      ] as const) {
+        const button = page.getByRole("button", { name, exact: true });
+        await button.focus();
+        for (let presses = 1; presses < places.length; presses += 1) {
+          await page.keyboard.press("Enter");
+          if (!(await step.isVisible())) throw new Error(`${name}: Enter closed the caption after ${presses} presses`);
+          if (await button.isEnabled()) await expectFocus(`${name} at ${await step.innerText()}`, name);
+        }
+        const end = await step.innerText();
+        if (end !== `Visit ${last} of ${places.length}`) errors.push(`${name} ended at ${end}`);
+        await expectFocus(`the end of ${name}`, await title());
+        await page.keyboard.press(back);
+        if ((await step.innerText()) === end) errors.push(`${back} does nothing from the heading`);
+        await page.keyboard.press(back === "ArrowLeft" ? "ArrowRight" : "ArrowLeft");
+      }
+      // A link inside the caption goes with the place it belongs to.
+      await page.evaluate(() => (window as unknown as AtlasWindow).__atlas.select("paris-2021"));
+      await page.locator(".caption-link").first().focus();
+      await page.keyboard.press("Enter");
+      await expectFocus("following a link", await title());
+      if ((await title()) !== "Versailles") errors.push(`the link led to ${await title()}`);
+      record(
+        "a11y.caption-focus",
+        "a11y",
+        errors.length,
+        "errors",
+        0,
+        `Stepping through visits keeps keyboard focus on the button used, then on the heading; errors: ${errors.join("; ") || "none"}.`,
+        "eq",
+      );
+    });
     await run("a11y.day", "a11y", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);
