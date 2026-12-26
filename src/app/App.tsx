@@ -5,6 +5,7 @@ import type { Atlas } from "../map/create-map";
 import { registerServiceWorker } from "../map/offline";
 import { escapeTarget } from "../state/atlas-state";
 import { useAtlas, useStore } from "../state/store";
+import { Boundary } from "./Boundary";
 import { Caption } from "./Caption";
 import { Controls } from "./Controls";
 import { Credits } from "./Credits";
@@ -170,11 +171,13 @@ export function App() {
           <span aria-hidden="true">·</span> {firstYear}–{lastYear}
         </button>
       </header>
-      <Numbers opener={statsButton} />
-      <Controls atlas={atlas} />
-      <Directory browseButton={browseButton} viewport={viewport} />
-      <Caption />
-      <Timeline />
+      <Boundary>
+        <Numbers opener={statsButton} />
+        <Controls atlas={atlas} />
+        <Directory browseButton={browseButton} viewport={viewport} />
+        <Caption />
+        <Timeline />
+      </Boundary>
       <Credits atlas={atlas} />
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {place

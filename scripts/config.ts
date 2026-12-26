@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { placeKey } from "../src/map/place-key.ts";
 import { slug as toSlug } from "../src/map/text.ts";
-import { dateBounds, isDated } from "../src/map/time.ts";
+import { dateBounds, isDated, realDate } from "../src/map/time.ts";
 export { dateBounds };
 
 // Assigned ISO 3166-1 codes plus Natural Earth's documented XK territory identifier.
@@ -34,15 +34,6 @@ const precisionSchema = z.enum(["city", "exact"]);
 
 const dayBefore = (date: string): string =>
   new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-function realDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000"))
-    return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return (
-    Number.isFinite(parsed.valueOf()) &&
-    parsed.toISOString().slice(0, 10) === value
-  );
-}
 const isoDate = z.string().refine(realDate, "date must be a real ISO date");
 const rangeEndpoint = z.union([z.literal(""), isoDate]);
 export const visitSchema = z

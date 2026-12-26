@@ -863,6 +863,24 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
       );
       await page.keyboard.press("Escape");
     });
+    await run("interaction.impossible-date", "correctness", async () => {
+      // Leave the page first: a changed hash alone would not load it again.
+      await page.goto("about:blank");
+      await page.goto(`${url}#/place/${encodeURIComponent(first)}?through=2025-13-45`, { waitUntil: "load" });
+      await ready(page);
+      const caption = await page.getByRole("dialog", { name: "Place", exact: true }).innerText();
+      const timeline = await page.locator("#through").getAttribute("aria-valuetext");
+      record(
+        "interaction.impossible-date",
+        "correctness",
+        caption.includes(expectedLabel) && timeline === "All visits" ? 0 : 1,
+        "errors",
+        0,
+        `A link with a date that does not exist must open its place with every visit shown; caption: ${caption}; timeline: ${timeline}`,
+        "eq",
+      );
+      await page.keyboard.press("Escape");
+    });
     await run("interaction.alias-history", "correctness", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);

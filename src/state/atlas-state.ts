@@ -1,6 +1,6 @@
-import type { TimeMode } from "../map/time";
+import { realDate, type TimeMode } from "../map/time";
 import type { Theme } from "../theme";
-import { isoDate, type Route } from "./router";
+import type { Route } from "./router";
 /**
  * The atlas as one value. Every surface reads it, and every change to it is a
  * pure transition from an action, so the map, the React tree and the URL can
@@ -99,7 +99,7 @@ export function transition(state: AtlasState, action: Action, catalog: Catalog):
     case "preview":
       return state.preview === action.id ? state : { ...state, preview: action.id };
     case "filter": {
-      const through = action.through !== null && isoDate.test(action.through) ? action.through : null;
+      const through = action.through !== null && realDate(action.through) ? action.through : null;
       if (through === state.timeline.through && action.mode === state.timeline.mode) return state;
       return { ...state, timeline: { through, mode: action.mode } };
     }

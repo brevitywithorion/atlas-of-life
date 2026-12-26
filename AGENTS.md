@@ -40,7 +40,7 @@ src/                  Browser application.
   state/url.ts          Keeps the hash equal to the state's route; push for navigations, replace otherwise.
   state/catalog.ts      What transitions know of the atlas: canonical place IDs, legacy aliases, journeys.
   app/                  One React file per surface: App (layout, keyboard, focus), Numbers, Controls,
-                        Directory, Caption, Timeline, Credits; derived.ts (indexes, itineraries), format.ts.
+                        Directory, Caption, Timeline, Credits; Boundary (a failed surface); derived.ts (indexes, itineraries), format.ts.
   theme.ts              Day/night theme: pre-paint boot script (hashed into the CSP), storage, system follow.
   map/create-map.ts     MapLibre setup, feature state, LOD swaps; follows the store and dispatches to it.
   map/expressions.ts    Zoom bands and paint-expression helpers shared with build-style.ts.
