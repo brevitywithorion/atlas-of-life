@@ -51,8 +51,11 @@ export function useStore(): Store {
  */
 export function useAtlas<T>(select: (state: AtlasState) => T): T {
   const store = useStore();
+  // The store's own function, not a wrapper: a new one each render would move
+  // React behind the map in the listener order, and the map measures what React
+  // draws for the same action.
   return useSyncExternalStore(
-    (notify) => store.subscribe(notify),
+    store.subscribe,
     () => select(store.getState()),
   );
 }

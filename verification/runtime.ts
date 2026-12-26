@@ -18,6 +18,7 @@ import {
 } from "./browser";
 
 interface Place {
+  coordinates: [number, number];
   id: string;
   label: string;
   date?: string;
@@ -724,6 +725,84 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("network.recovery", "correctness", async () => {
+      // Its own context: the failures are intended, and must not count as browser errors.
+      const shakyContext = await browser!.newContext({
+        viewport,
+        deviceScaleFactor: 1,
+        locale: "en-GB",
+        timezoneId: "UTC",
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      // tsx names the helpers it ships into the page; give them the function they call.
+      await shakyContext.addInitScript("globalThis.__name = (value) => value");
+      const shaky = await shakyContext.newPage();
+      shaky.setDefaultTimeout(10_000);
+      const dropped = { tile: 0, borders: 0 };
+      let down = false;
+      await shaky.route("**/*.pmtiles", (route) => {
+        // The header comes first; the request after it is a directory or a tile.
+        const first = route.request().headers().range?.startsWith("bytes=0-");
+        if (!down && (first || dropped.tile > 0)) return route.continue();
+        dropped.tile++;
+        return route.abort();
+      });
+      let fine = "";
+      await shaky.route("**/regions-fine*", async (route) => {
+        if (dropped.borders++ === 0) return route.abort();
+        const response = await route.fetch();
+        fine = JSON.stringify(await response.json());
+        return route.fulfill({ response });
+      });
+      await shaky.goto(url, { waitUntil: "load" });
+      const alert = shaky.getByRole("alert");
+      const started = Date.now();
+      while (!fine && Date.now() - started < 10_000) await shaky.waitForTimeout(100);
+      await ready(shaky);
+      // MapLibre never answers getData() once a load has failed.
+      const refined = fine && await shaky.evaluate(async () => {
+        const source = (window as unknown as AtlasWindow).__atlas.map.getSource("regions");
+        return JSON.stringify(await (source as import("maplibre-gl").GeoJSONSource).getData());
+      });
+      const brief = await alert.count();
+      // A longer outage is reported. It ends when the browser is back online, or on request.
+      const basemap: number[] = [];
+      for (const [center, end] of [
+        [[10, 50], () => shaky.evaluate(() => void dispatchEvent(new Event("online")))],
+        [[100, 20], () => shaky.getByRole("button", { name: "Try again" }).click()],
+      ] as [[number, number], () => Promise<void>][]) {
+        down = true;
+        await shaky.evaluate((to) => {
+          (window as unknown as AtlasWindow).__atlas.map.jumpTo({ center: to, zoom: 3 });
+        }, center);
+        await alert.waitFor();
+        down = false;
+        await end();
+        await alert.waitFor({ state: "detached" });
+        await ready(shaky);
+        basemap.push(
+          await shaky.evaluate(
+            () =>
+              (window as unknown as AtlasWindow).__atlas.map
+                .queryRenderedFeatures()
+                .filter((feature) => feature.source === "basemap" && feature.sourceLayer === "water").length,
+          ),
+        );
+      }
+      const lasting = await alert.count();
+      await shakyContext.close();
+      record(
+        "network.recovery",
+        "correctness",
+        brief + lasting === 0 && fine !== "" && refined === fine && basemap.every((count) => count > 0) ? 0 : 1,
+        "errors",
+        0,
+        `After one dropped tile and one dropped geometry request ${brief} alerts remained and fine borders were ${fine !== "" && refined === fine ? "" : "not "}drawn; after two outages ${lasting} alerts remained, with ${basemap.join(" and ")} water features drawn.`,
+        "eq",
+      );
+    });
     await run("a11y.numbers", "a11y", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);
@@ -862,6 +941,24 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
       );
       await page.keyboard.press("Escape");
     });
+    await run("interaction.impossible-date", "correctness", async () => {
+      // Leave the page first: a changed hash alone would not load it again.
+      await page.goto("about:blank");
+      await page.goto(`${url}#/place/${encodeURIComponent(first)}?through=2025-13-45`, { waitUntil: "load" });
+      await ready(page);
+      const caption = await page.getByRole("dialog", { name: "Place", exact: true }).innerText();
+      const timeline = await page.locator("#through").getAttribute("aria-valuetext");
+      record(
+        "interaction.impossible-date",
+        "correctness",
+        caption.includes(expectedLabel) && timeline === "All visits" ? 0 : 1,
+        "errors",
+        0,
+        `A link with a date that does not exist must open its place with every visit shown; caption: ${caption}; timeline: ${timeline}`,
+        "eq",
+      );
+      await page.keyboard.press("Escape");
+    });
     await run("interaction.alias-history", "correctness", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);
@@ -878,6 +975,50 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "history traps",
         0,
         "src/map/create-map.ts: repeat-visit alias restores its city caption without pushing a redirect loop; browser Back returns to the preceding globe route.",
+        "eq",
+      );
+    });
+    await run("interaction.caption-clear", "correctness", async () => {
+      // A phone upright and on its side, a small one on its side, and a tablet.
+      // Reduced motion, so each selection arrives at once.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const covered: string[] = [];
+      let measured = 0;
+      for (const size of [
+        { width: 390, height: 664 },
+        { width: 750, height: 342 },
+        { width: 568, height: 320 },
+        { width: 768, height: 1024 },
+      ]) {
+        await page.setViewportSize(size);
+        await page.goto(url, { waitUntil: "load" });
+        await ready(page);
+        const found = await page.evaluate(async (targets) => {
+          const atlas = (window as unknown as AtlasWindow).__atlas;
+          const covered: string[] = [];
+          for (const { id, coordinates } of targets) {
+            atlas.select(id);
+            // The caption must be on screen before it can cover anything.
+            await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+            if (!document.querySelector(".place-caption")) covered.push(`${id} (no caption)`);
+            const point = atlas.map.project(coordinates);
+            const element = document.elementFromPoint(point.x, point.y);
+            if (!element?.closest(".map"))
+              covered.push(`${id} (${element?.className || (element?.tagName ?? "off screen")})`);
+          }
+          return covered;
+        }, places);
+        measured += places.length;
+        covered.push(...found.map((place) => `${place} at ${size.width}x${size.height}`));
+      }
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      record(
+        "interaction.caption-clear",
+        "correctness",
+        measured ? covered.length : 1,
+        "covered places",
+        0,
+        `A selected place stays clear of its caption and the controls; measured ${measured} selections; covered: ${covered.join(", ") || "none"}.`,
         "eq",
       );
     });

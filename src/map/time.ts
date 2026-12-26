@@ -3,6 +3,12 @@ export type Dated = { date?: string; dateRange?: [string, string] };
 export type TimeMode = "cumulative" | "only";
 export const openStart = "0001-01-01";
 export const openEnd = "9999-12-31";
+/** Whether the text is a day that exists, as YYYY-MM-DD: the 45th of a month has that shape too. */
+export function realDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
 export function dateBounds(value: Dated): [string, string] {
   if (value.date) return [value.date, value.date];
   return [value.dateRange?.[0] || openStart, value.dateRange?.[1] || openEnd];

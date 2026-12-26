@@ -40,10 +40,13 @@ src/                  Browser application.
   state/url.ts          Keeps the hash equal to the state's route; push for navigations, replace otherwise.
   state/catalog.ts      What transitions know of the atlas: canonical place IDs, legacy aliases, journeys.
   app/                  One React file per surface: App (layout, keyboard, focus), Numbers, Controls,
-                        Directory, Caption, Timeline, Credits; derived.ts (indexes, itineraries), format.ts.
+                        Directory, Caption, Timeline, Credits; Boundary (a failed surface); derived.ts (indexes, itineraries), format.ts.
   theme.ts              Day/night theme: pre-paint boot script (hashed into the CSP), storage, system follow.
   map/create-map.ts     MapLibre setup, feature state, LOD swaps; follows the store and dispatches to it.
   map/expressions.ts    Zoom bands and paint-expression helpers shared with build-style.ts.
+  map/framing.ts        Keeps a selected place clear of its caption on small screens.
+  map/archive.ts        The PMTiles source: asks again after a dropped or misread range.
+  map/patience.ts       Pauses between attempts, cut short when the browser is back online.
   map/time.ts           Timeline predicate and dateBounds (shared with scripts/config.ts).
   map/tour.ts           In-app tour; shares shots with the recorder.
   map/text.ts           Diacritic folding and slugs (shared with authoring).
@@ -54,7 +57,7 @@ src/                  Browser application.
 public/               Static assets copied verbatim: fonts, glyphs, sprites, icons, social card, _headers.
 verification/         The verification harness and its fixtures.
   run.ts / entry.mjs    `npm run verify` orchestration; writes verification/report.json.
-  contracts.test.ts     Unit contracts (Vitest). boundaries.test.ts, recording.test.ts, state.test.ts too.
+  contracts.test.ts     Unit contracts (Vitest). boundaries, framing, recording and state tests too.
   runtime.ts / browser.ts / server.ts   Full-mode Playwright choreography, a11y, network audit.
   payload.ts            Publication allowlist audit of everything shipped to the browser.
   style.ts              Style layer/continuity checks.

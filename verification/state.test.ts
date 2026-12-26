@@ -25,6 +25,10 @@ const run = (actions: Action[], from = initialState("dark")) => actions.reduce(s
 const day = fc
   .integer({ min: 0, max: 20000 })
   .map((n) => new Date(n * 86_400_000).toISOString().slice(0, 10));
+/** Text in the shape of a date, most of it no day that exists. */
+const dateShaped = fc
+  .tuple(fc.nat(9999), fc.nat(99), fc.nat(99))
+  .map(([y, m, d]) => [String(y).padStart(4, "0"), ...[m, d].map((n) => String(n).padStart(2, "0"))].join("-"));
 const anyId = fc.oneof(
   fc.constantFrom(...placeIds, ...journeyIds, "berlin-2019-legacy0123abcd"),
   fc.string(),
@@ -42,7 +46,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
   fc.option(anyId, { nil: null }).map((id) => ({ type: "preview" as const, id })),
   fc.record({
     type: fc.constant("filter" as const),
-    through: fc.option(fc.oneof(day, fc.string()), { nil: null }),
+    through: fc.option(fc.oneof(day, dateShaped, fc.string()), { nil: null }),
     mode: fc.constantFrom("cumulative" as const, "only" as const),
   }),
   fc.constantFrom("places" as const, "numbers" as const).map((panel) => ({ type: "togglePanel" as const, panel })),
@@ -57,12 +61,24 @@ const action: fc.Arbitrary<Action> = fc.oneof(
   fc.constant({ type: "escape" as const }),
   fc.constantFrom("dark" as const, "light" as const).map((theme) => ({ type: "chooseTheme" as const, theme })),
   fc.constantFrom("dark" as const, "light" as const).map((theme) => ({ type: "systemTheme" as const, theme })),
-  fc.string().map((hash) => ({ type: "route" as const, route: parseHash(hash) })),
+  fc.oneof(fc.string(), dateShaped.map((date) => `#/?through=${date}`))
+    .map((hash) => ({ type: "route" as const, route: parseHash(hash) })),
 );
 const reachable = fc.array(action, { maxLength: 40 }).map((actions) => run(actions));
 /** What a link must carry: the subject, the moved camera to link precision, the timeline and the panel. */
 const linkable = (state: AtlasState) => formatHash(toRoute(state));
 describe("state transitions", () => {
+  it("never holds a timeline date that does not exist", () => {
+    for (const date of ["2025-13-45", "2025-02-30", "2023-02-29", "0000-01-01", "2025-00-10"]) {
+      expect(parseHash(`#/place/berlin-2019?through=${date}`)).toEqual({ place: "berlin-2019" });
+      expect(run([{ type: "filter", through: date, mode: "cumulative" }]).timeline.through).toBeNull();
+    }
+    expect(parseHash("#/?through=2024-02-29").through).toBe("2024-02-29");
+    fc.assert(
+      fc.property(reachable, ({ timeline: { through } }) =>
+        through === null || new Date(`${through}T00:00:00Z`).toISOString().slice(0, 10) === through),
+    );
+  });
   it("selects a place by ID or legacy alias, closing panels and ending the tour", () => {
     const state = run([
       { type: "togglePanel", panel: "places" },

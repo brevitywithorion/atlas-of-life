@@ -866,7 +866,8 @@ kbd {
     right: 16px;
     bottom: 150px;
     width: auto;
-    max-height: calc(100svh - 290px);
+    /* Leaves room above for the place itself; a long caption scrolls. */
+    max-height: calc(100svh - 330px);
   }
   .place-caption h2 { font-size: 1.8rem; }
   .timeline { left: 16px; right: 16px; bottom: 40px; width: auto; }
@@ -881,6 +882,16 @@ kbd {
 /* Below 16px, mobile Safari zooms the page into a focused field and leaves it zoomed. */
 @media (pointer: coarse) {
   .place-explorer input { font-size: var(--text-base); min-height: 44px; }
+}
+/* A small phone on its side has no room above the caption, only beside it. */
+@media (max-width: 700px) and (orientation: landscape) {
+  .navigation { max-width: none; flex-wrap: nowrap; }
+  .place-caption {
+    left: auto;
+    bottom: 94px;
+    width: 50%;
+    max-height: calc(100svh - 166px);
+  }
 }
 @media (max-height: 550px) and (min-width: 701px) {
   .place-explorer { max-height: calc(100svh - 130px); }

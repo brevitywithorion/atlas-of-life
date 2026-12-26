@@ -1,4 +1,4 @@
-import type { TimeMode } from "../map/time";
+import { realDate, type TimeMode } from "../map/time";
 /**
  * The linkable part of the atlas state as a hash route:
  * #/place/<id>, #/journey/<id> or #/view/<zoom>/<lat>/<lng>, each with
@@ -13,7 +13,6 @@ export type Route = {
   panel?: RoutePanel;
 };
 export type RoutePanel = "places" | "numbers";
-export const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 const decode = (text: string): string | undefined => {
   try {
     return decodeURIComponent(text);
@@ -45,7 +44,7 @@ export function parseHash(hash: string): Route {
   }
   const params = new URLSearchParams(query);
   const through = params.get("through");
-  if (through && isoDate.test(through)) route.through = through;
+  if (through && realDate(through)) route.through = through;
   if (params.get("mode") === "only") route.mode = "only";
   const panel = params.get("panel");
   if (panel === "places" || panel === "numbers") route.panel = panel;

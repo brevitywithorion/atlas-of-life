@@ -1491,6 +1491,20 @@ describe("archive source", () => {
     expect((await source.getBytes(4, 4)).data.byteLength).toBe(4);
     expect(host.requests).toEqual(["GET https://cdn.example/0", `HEAD ${url}`, "GET https://cdn.example/1"]);
   });
+  it("asks the same address again when the network drops a request", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const requests = answering(
+      () => { throw new TypeError("Failed to fetch"); },
+      () => new Response(null, { status: 503 }),
+      slice,
+    );
+    const source = new ArchiveSource(url, 0);
+    expect((await source.getBytes(0, 4)).data.byteLength).toBe(4);
+    expect(requests.map((request) => request.cache)).toEqual(["no-store", "no-store", "no-store"]);
+    const down = answering(() => { throw new TypeError("Failed to fetch"); });
+    await expect(source.getBytes(0, 4)).rejects.toThrow("Failed to fetch");
+    expect(down).toHaveLength(3);
+  });
   it("gives up after three whole answers and never repeats other failures", async () => {
     const { ArchiveSource } = await import("../src/map/archive.ts");
     const persistent = answering(whole);
@@ -1509,6 +1523,42 @@ describe("archive source", () => {
     });
     await expect(new ArchiveSource(url, 0).getBytes(0, 4, tile.signal)).rejects.toThrow();
     expect(requests).toHaveLength(1);
+  });
+});
+describe("patience between attempts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  it("waits its time, or until back online, asked to, or no longer needed", async () => {
+    const { createPatience } = await import("../src/map/patience.ts");
+    vi.useFakeTimers();
+    const browser = new EventTarget();
+    vi.stubGlobal("addEventListener", browser.addEventListener.bind(browser));
+    const gone = new AbortController();
+    const patience = createPatience(gone.signal);
+    let over = 0;
+    let early = 0;
+    const wait = () =>
+      void patience.pause(1000).then((woken) => {
+        over++;
+        if (woken) early++;
+      });
+    wait();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(over).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(over).toBe(1);
+    for (const end of [() => browser.dispatchEvent(new Event("online")), patience.wake, () => gone.abort()]) {
+      const before = over;
+      wait();
+      wait();
+      end();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(over).toBe(before + 2);
+    }
+    expect(early).toBe(6);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 describe("service worker", () => {

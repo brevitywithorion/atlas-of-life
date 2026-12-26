@@ -11,6 +11,7 @@ import type {
 import type { FeatureCollection } from "geojson";
 import { PMTiles, Protocol } from "pmtiles";
 import { ArchiveSource } from "./archive";
+import { createPatience } from "./patience";
 import styleUrl from "../generated/style.json?url";
 import countriesFineUrl from "../generated/countries-fine.geojson?url";
 import regionsFineUrl from "../generated/regions-fine.geojson?url";
@@ -28,6 +29,7 @@ import { apartKm } from "./expressions";
 import { visibleAt, type Dated } from "./time";
 import { cameraAtFrame, createGlobeTour, selectTourStops, tourCandidates } from "./tour";
 import { attachSky } from "./sky";
+import { frameClearOf, type Box, type Insets } from "./framing";
 import type { Theme } from "../theme";
 import { isOpeningView, type Action, type AtlasState, type Timeline } from "../state/atlas-state";
 import type { Store } from "../state/store";
@@ -67,7 +69,7 @@ export type Atlas = {
   select: (id: string) => void;
   reset: () => void;
   zoomBy: (delta: number) => void;
-  /** Loads the basemap again after a failure, keeping the camera and the state. */
+  /** Loads what failed again at once, keeping the camera and the state. */
   retry: () => void;
   destroy: () => void;
 };
@@ -80,6 +82,10 @@ export async function createMap(
   container: HTMLElement,
   store: Store,
   onView: (message: string, zoom: number, visibleIds: string[]) => void,
+  /** Part of the map failed to load; null once it has recovered by itself. */
+  onFailure: (error: Error | null) => void,
+  /** Where the selected place's caption lies over the map, once it is drawn. */
+  captionBox: () => Box | undefined,
   signal: AbortSignal,
 ): Promise<Atlas> {
   const media = matchMedia("(prefers-reduced-motion: reduce)");
@@ -141,10 +147,72 @@ export async function createMap(
   });
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
+  const patience = createPatience(signal);
+  // Fine geometry asked for, and how the latest attempt at it failed.
+  const fineAsked = new Set<string>();
+  const fineFailed = new Map<string, number | undefined>();
+  // What failed of each archive source: tiles, or none when it never opened.
+  const archiveFailed = new Map<string, { z: number; x: number; y: number }[]>();
+  const reloadFailed = () => {
+    openArchive();
+    // Tiles are named one by one: a reload of the whole source gives up those
+    // that already show, and MapLibre never requests a failed one again.
+    for (const [id, tiles] of archiveFailed)
+      if (tiles.length) map.refreshTiles(id, tiles);
+      else map.getSource<VectorTileSource>(id)?.setUrl("pmtiles://" + archive);
+    archiveFailed.clear();
+    map.triggerRepaint();
+  };
+  // After a failure the archive is asked again with ever longer pauses, until
+  // the map comes to rest without another one.
+  let recovering = false;
+  let conclude: (well: boolean) => void = () => {};
+  const recover = async () => {
+    if (recovering) return conclude(false);
+    recovering = true;
+    for (let wait = 5000; ; ) {
+      const early = await patience.pause(wait);
+      if (signal.aborted) return;
+      const outcome = new Promise<boolean>((resolve) => {
+        conclude = (well) => {
+          map.off("idle", rest);
+          resolve(well);
+        };
+      });
+      // MapLibre calls a source that had an error loaded and the map idle, even
+      // while its tiles are on their way, so ask after the tiles too.
+      const rest = () => {
+        if (map.areTilesLoaded() && archiveSources.every((id) => map.isSourceLoaded(id))) conclude(true);
+      };
+      map.on("idle", rest);
+      reloadFailed();
+      if (await outcome) break;
+      // A failure from before the network came back can arrive just after it.
+      wait = early ? 1000 : wait * 2;
+    }
+    recovering = false;
+    if (!signal.aborted) onFailure(null);
+  };
   // MapLibre climbs one ancestor per source update, and an errored tile does
   // not schedule one. Keep climbing until a tile with data covers the hole.
   map.on("error", (event) => {
-    if (isMissingTile(event.error)) map._update();
+    if (isMissingTile(event.error)) return map._update();
+    const error = event.error as Error & { status?: number };
+    const { sourceId, tile } = event as {
+      sourceId?: string;
+      tile?: { tileID: { canonical: { z: number; x: number; y: number } } };
+    };
+    if (sourceId && fineAsked.has(sourceId)) {
+      fineFailed.set(sourceId, error.status);
+      // The coarse borders still show, so only a file that is gone is worth a word.
+      if (error.status !== 404) return;
+    }
+    onFailure(error);
+    if (!sourceId || !archiveSources.includes(sourceId)) return;
+    const tiles = archiveFailed.get(sourceId) ?? [];
+    if (tile) tiles.push(tile.tileID.canonical);
+    archiveFailed.set(sourceId, tiles);
+    void recover();
   });
   const canvas = map.getCanvas();
   canvas.setAttribute(
@@ -189,19 +257,28 @@ export async function createMap(
   // Progressive geometry: fine boundary LODs load once the viewer zooms past
   // the band where their detail is visible, then the tracked feature state is
   // re-applied so a swap can never relight a filtered-out boundary.
-  const fineLoaded = new Set<string>();
   const fineSources: Record<string, { url: string; zoom: number }> = {
     regions: { url: regionsFineUrl, zoom: 3 },
     countries: { url: countriesFineUrl, zoom: 4.5 },
   };
-  const loadFine = (id: string) => {
-    if (fineLoaded.has(id)) return;
+  const loadFine = async (id: string) => {
+    if (fineAsked.has(id)) return;
     const source = map.getSource(id);
     if (!source || !("setData" in source)) return;
-    fineLoaded.add(id);
-    (source as maplibregl.GeoJSONSource).setData(
-      new URL(fineSources[id].url, location.href).href,
-    );
+    fineAsked.add(id);
+    // A failure leaves the coarse borders in place; keep asking for the fine ones.
+    for (let wait = 1000; ; ) {
+      fineFailed.delete(id);
+      await (source as maplibregl.GeoJSONSource).setData(
+        new URL(fineSources[id].url, location.href).href,
+      );
+      if (signal.aborted) return;
+      if (!fineFailed.has(id)) break;
+      // Only "Try again" asks for a missing file again.
+      if (fineFailed.get(id) === 404) return;
+      wait = (await patience.pause(wait)) ? 1000 : wait * 2;
+      if (signal.aborted) return;
+    }
     map.once("idle", () => {
       for (const [key, visibility] of states)
         if (key.startsWith(id))
@@ -217,7 +294,7 @@ export async function createMap(
   const refineForZoom = () => {
     const z = map.getZoom();
     for (const [id, fine] of Object.entries(fineSources))
-      if (z >= fine.zoom) loadFine(id);
+      if (z >= fine.zoom) void loadFine(id);
   };
   const features = [
     ...countries.features.map((f) => ({
@@ -465,40 +542,72 @@ export async function createMap(
     };
     revealFrame = requestAnimationFrame(frame);
   }
-  const fly = (bounds: LngLatBoundsLike, maxZoom: number, clearance = 0) => {
+  /** The part of the map the title and controls leave free. */
+  const openFrame = (clearance = 0): Insets => {
+    // Upright, a phone stacks the directory above the timeline.
+    const stacked = innerWidth <= 700 && innerHeight >= innerWidth;
+    return {
+      top: stacked ? 125 : 110,
+      bottom: stacked ? 190 : 100 + clearance,
+      left: 40,
+      right: 40,
+    };
+  };
+  const flyTo = ({ center, zoom }: Pick<maplibregl.CameraOptions, "center" | "zoom">) => {
     finishIgnition();
     stopped = true;
-    const camera = map.cameraForBounds(bounds, {
-      padding: {
-        top: innerWidth > 700 ? 110 : 125,
-        bottom: innerWidth > 700 ? 100 + clearance : 190,
-        left: 40,
-        right: 40,
-      },
-      maxZoom,
+    map.flyTo({
+      center,
+      zoom,
+      pitch: 0,
+      bearing: 0,
+      speed: 0.72,
+      curve: 1.5,
+      easing: ease,
+      animate: !media.matches,
     });
-    if (camera)
-      map.flyTo({
-        ...camera,
-        pitch: 0,
-        bearing: 0,
-        speed: 0.72,
-        curve: 1.5,
-        easing: ease,
-        animate: !media.matches,
-      });
   };
-  const flyToPlace = (id: string) => {
+  const fly = (bounds: LngLatBoundsLike, maxZoom: number, padding = openFrame()) => {
+    const camera = map.cameraForBounds(bounds, { padding, maxZoom });
+    if (camera) flyTo(camera);
+  };
+  /** The last place flown to and the camera that framed it. */
+  let framed: { id: string; center: maplibregl.LngLat; zoom: number } | undefined;
+  /** A place at city zoom, clear of its caption. */
+  const placeCamera = (id: string) => {
     const target = homes.find((candidate) => candidate.id === id) ?? places.find((place) => place.id === id);
     if (!target) return;
     const [x, y] = target.coordinates;
-    fly(
+    const { width, height } = canvas.getBoundingClientRect();
+    // A box this small always fits, so the zoom is the same however little room is left.
+    const camera = map.cameraForBounds(
       [
-        [x - 0.035, y - 0.022],
-        [x + 0.035, y + 0.022],
+        [x - 0.001, y - 0.001],
+        [x + 0.001, y + 0.001],
       ],
-      11,
+      { padding: frameClearOf(openFrame(), { width, height }, captionBox()), maxZoom: 11 },
     );
+    if (!camera?.center || camera.zoom === undefined) return;
+    framed = { id, center: maplibregl.LngLat.convert(camera.center), zoom: camera.zoom };
+    return framed;
+  };
+  const flyToPlace = (id: string) => {
+    const camera = placeCamera(id);
+    if (camera) flyTo(camera);
+  };
+  /** Turning a phone moves the caption; the place it covers follows, unless the viewer has moved on. */
+  const reframePlace = () => {
+    const { subject } = store.getState();
+    if (!framed || touring || subject.kind !== "place" || subject.id !== framed.id) return;
+    const center = map.getCenter();
+    if (
+      Math.abs(map.getZoom() - framed.zoom) > 0.01 ||
+      Math.abs(center.lng - framed.center.lng) > 0.0001 ||
+      Math.abs(center.lat - framed.center.lat) > 0.0001
+    )
+      return;
+    const camera = placeCamera(framed.id);
+    if (camera) map.jumpTo({ center: camera.center, zoom: camera.zoom });
   };
   const frameJourney = (id: string) => {
     const trip = trips.find((candidate) => candidate.id === id);
@@ -520,7 +629,7 @@ export async function createMap(
       ],
       6,
       // Clear of the timeline, so a journey's home is never framed beneath it.
-      40,
+      openFrame(40),
     );
   };
   const flyHome = () => {
@@ -554,7 +663,7 @@ export async function createMap(
     const { width, height } = canvas.getBoundingClientRect();
     const tour = createGlobeTour(stops, { width, height });
     finishIgnition();
-    for (const id of Object.keys(fineSources)) loadFine(id);
+    for (const id of Object.keys(fineSources)) void loadFine(id);
     touring = true;
     stopped = true;
     const apply = (camera: { center: [number, number]; zoom: number }) =>
@@ -730,9 +839,9 @@ export async function createMap(
       });
     },
     retry() {
-      openArchive();
-      for (const id of archiveSources)
-        map.getSource<VectorTileSource>(id)?.setUrl("pmtiles://" + archive);
+      for (const [id, status] of fineFailed) if (status === 404) fineAsked.delete(id);
+      patience.wake();
+      refineForZoom();
     },
     destroy() {
       unsubscribe();
@@ -772,7 +881,7 @@ export async function createMap(
     apply(store.getState(), null);
     reportView();
     // Deterministic captures compare fine geometry regardless of camera history.
-    if (deterministic) for (const id of Object.keys(fineSources)) loadFine(id);
+    if (deterministic) for (const id of Object.keys(fineSources)) void loadFine(id);
     refineForZoom();
     if (!media.matches && !deterministic && isOpeningView(store.getState()) && !stopped) {
       igniting = true;
@@ -855,6 +964,7 @@ export async function createMap(
     reportCamera();
   });
   map.on("zoomend", refineForZoom);
+  map.on("resize", reframePlace);
   map.on("resize", reportView);
   let hovered: { source: string; id: string | number } | undefined;
   const unhover = () => {
