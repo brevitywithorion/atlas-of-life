@@ -1446,18 +1446,56 @@ describe("archive source", () => {
   });
   it("asks again when a range is answered with the whole archive", async () => {
     const { ArchiveSource } = await import("../src/map/archive.ts");
-    const requests = answering(whole, slice);
+    const requests = answering(whole, () => new Response(null), slice);
     const { data } = await new ArchiveSource(url, 0).getBytes(0, 4);
     expect(data.byteLength).toBe(4);
-    expect(requests.map((request) => request.cache)).toEqual(["no-store", "reload"]);
+    const ranged = requests.filter((request) => request.method !== "HEAD");
+    expect(ranged.map((request) => request.cache)).toEqual(["no-store", "reload"]);
     // The rejected body is the whole archive; its download must stop.
-    expect(requests.map((request) => request.signal!.aborted)).toEqual([true, false]);
+    expect(ranged.map((request) => request.signal!.aborted)).toEqual([true, false]);
+  });
+  /** A host that redirects, seen through WebKit: a ranged GET loses its header on the way. */
+  const redirecting = () => {
+    const requests: string[] = [];
+    let signed = 0;
+    const host = { requests, valid: () => `https://cdn.example/${signed}`, expire: () => void signed++ };
+    vi.stubGlobal("fetch", async (asked: string, init: RequestInit) => {
+      requests.push(`${init.method ?? "GET"} ${asked}`);
+      if (init.method === "HEAD")
+        return Object.defineProperty(new Response(null), "url", { value: host.valid() });
+      if (asked === url) return whole();
+      return asked === host.valid() ? slice() : new Response(null, { status: 403 });
+    });
+    return host;
+  };
+  it("goes behind the redirect that lost the range, and stays there", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const host = redirecting();
+    const source = new ArchiveSource(url, 0);
+    await Promise.all([source.getBytes(0, 4), source.getBytes(4, 4)]);
+    await source.getBytes(8, 4);
+    expect(host.requests).toEqual([
+      `GET ${url}`, `GET ${url}`, `HEAD ${url}`,
+      "GET https://cdn.example/0", "GET https://cdn.example/0", "GET https://cdn.example/0",
+    ]);
+    // PMTiles and MapLibre know the archive by its published address.
+    expect(source.getKey()).toBe(url);
+  });
+  it("looks the address up again once the signed one expires", async () => {
+    const { ArchiveSource } = await import("../src/map/archive.ts");
+    const host = redirecting();
+    const source = new ArchiveSource(url, 0);
+    await source.getBytes(0, 4);
+    host.expire();
+    host.requests.length = 0;
+    expect((await source.getBytes(4, 4)).data.byteLength).toBe(4);
+    expect(host.requests).toEqual(["GET https://cdn.example/0", `HEAD ${url}`, "GET https://cdn.example/1"]);
   });
   it("gives up after three whole answers and never repeats other failures", async () => {
     const { ArchiveSource } = await import("../src/map/archive.ts");
     const persistent = answering(whole);
     await expect(new ArchiveSource(url, 0).getBytes(0, 4)).rejects.toThrow("Byte Serving");
-    expect(persistent).toHaveLength(3);
+    expect(persistent.filter((request) => request.method !== "HEAD")).toHaveLength(3);
     const missing = answering(() => new Response(null, { status: 404 }));
     await expect(new ArchiveSource(url, 0).getBytes(0, 4)).rejects.toThrow("404");
     expect(missing).toHaveLength(1);
@@ -1471,5 +1509,30 @@ describe("archive source", () => {
     });
     await expect(new ArchiveSource(url, 0).getBytes(0, 4, tile.signal)).rejects.toThrow();
     expect(requests).toHaveLength(1);
+  });
+});
+describe("service worker", () => {
+  it("answers remote archive requests itself, and leaves other hosts alone", async () => {
+    const { serviceWorkerSource } = await import("../scripts/service-worker.ts");
+    const listeners: Record<string, (event: unknown) => void> = {};
+    const passedOn: unknown[] = [];
+    const self = {
+      registration: { scope: "https://atlas.example/" },
+      addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener),
+    };
+    new Function("self", "caches", "fetch", serviceWorkerSource([], "test"))(self, {}, (request: unknown) => {
+      passedOn.push(request);
+      return Promise.resolve(new Response());
+    });
+    const answered = (address: string) => {
+      const request = new Request(address, { headers: { Range: "bytes=0-3" } });
+      const respondWith = vi.fn();
+      listeners.fetch!({ request, respondWith });
+      return { request, calls: respondWith.mock.calls.length };
+    };
+    const archive = answered("https://tiles.example/basemap.pmtiles");
+    expect(archive.calls).toBe(1);
+    expect(passedOn).toEqual([archive.request]);
+    expect(answered("https://cdn.example/signed").calls).toBe(0);
   });
 });

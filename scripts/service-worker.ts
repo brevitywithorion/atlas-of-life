@@ -55,8 +55,14 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  // Only a same-origin archive can be saved; remote tiles go straight to the network.
-  if (url.origin !== scopeUrl.origin) return;
+  if (url.origin !== scopeUrl.origin) {
+    // WebKit drops the Range header when a request the worker leaves alone is
+    // redirected to another host, and the whole archive comes back. Answering
+    // the request here keeps the header.
+    if (url.pathname.endsWith(".pmtiles")) event.respondWith(fetch(request));
+    return;
+  }
+  // Only a same-origin archive can be saved.
   if (url.pathname.endsWith(".pmtiles")) {
     event.respondWith(rangeFromArchive(request).then((response) => response ?? fetch(request)));
     return;

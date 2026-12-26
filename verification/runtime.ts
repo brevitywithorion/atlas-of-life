@@ -692,7 +692,7 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
       let refused = 0;
       await recovery.route("**/*.pmtiles", (route) => {
         if (healthy) return route.continue();
-        refused++;
+        if (route.request().method() === "GET") refused++;
         return route.fulfill({
           status: 200,
           contentType: "application/vnd.pmtiles",
