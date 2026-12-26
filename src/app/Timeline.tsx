@@ -1,4 +1,4 @@
-import type { TimeMode } from "../map/time";
+import { timelineIndex, type TimeMode } from "../map/time";
 import { useAtlas, useStore } from "../state/store";
 import { positions } from "./derived";
 import { formatMonth } from "./format";
@@ -12,7 +12,7 @@ export function Timeline() {
   const { through, mode } = useAtlas((state) => state.timeline);
   const applyFilter = (nextThrough: string | null, nextMode: TimeMode) =>
     store.dispatch({ type: "filter", through: nextThrough, mode: nextMode });
-  const position = through === null ? positions.length : positions.indexOf(through);
+  const position = timelineIndex(positions, through, mode);
   return (
     <form className="timeline" onSubmit={(e) => e.preventDefault()}>
       <label htmlFor="through">
@@ -31,7 +31,7 @@ export function Timeline() {
           min={0}
           max={positions.length}
           step="1"
-          value={position < 0 ? positions.length : position}
+          value={Math.max(0, position)}
           aria-valuetext={timeLabel(through, mode)}
           onChange={(e) => {
             const index = Number(e.target.value);
