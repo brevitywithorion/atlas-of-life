@@ -3,12 +3,13 @@ import {
   homes,
   placeByVisit,
   places,
+  tripDayTrips,
   trips,
   visits,
   visitsByPlace,
 } from "../map/data";
 import { fold } from "../map/text";
-import { dateBounds, isDated, journeyDayTrips, nights } from "../map/time";
+import { dateBounds, isDated, nights } from "../map/time";
 import regionLabelsData from "../generated/region-labels.json";
 import statsData from "../generated/stats.json";
 import type { Stats } from "../../scripts/stats";
@@ -89,9 +90,6 @@ for (const trip of trips)
   itineraries.get(trip.id)!.forEach((entry, index) => {
     if (!tripByPlace.has(entry.id)) tripByPlace.set(entry.id, { trip, index });
   });
-const dayTripVisits = [...dayTripsByBase.values()].flat();
-/** Counted as visits, as "By the numbers" does; the itinerary lists each place once per stop. */
-export const tripDayTrips = (trip: JourneyRecord) => journeyDayTrips(trip, dayTripVisits).length;
 export const tripVia = (trip: JourneyRecord) =>
   itineraries.get(trip.id)!.filter((entry) => entry.between).length;
 /** Whether the place was only ever seen on day trips or passed on the way: visited, never slept in. */

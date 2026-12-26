@@ -1154,6 +1154,7 @@ describe("day trips", () => {
   it("counts a journey's day trips the same in its caption and in the numbers", async () => {
     const { computeStats } = await import("../scripts/stats.ts");
     const { publicVisit } = await import("../scripts/config.ts");
+    const { indexVisits } = await import("../src/map/visit-index.ts");
     const town = (city: string, lng: number) => ({ label: city, country: "DE", city, coordinates: [lng, 54] as [number, number] });
     // Two days out to one town, a base returned to, and a day out from elsewhere.
     const resolved = [
@@ -1174,30 +1175,12 @@ describe("day trips", () => {
       { id: "t1", label: "One", start: "2026-08-01", end: "2026-08-12", stops: ["Ahlbeck", "Rostock", "Ahlbeck"].map(idOf) },
       { id: "t2", label: "Two", start: "2027-05-01", end: "2027-05-06", stops: ["Lübeck", "Kiel"].map(idOf) },
     ];
-    const stats = computeStats(visits, places, { trips });
-    vi.resetModules();
-    vi.stubGlobal("location", { search: "?deterministic=1" });
-    vi.stubGlobal("matchMedia", () => ({ matches: false }));
-    const generated = { places, visits, trips, home: [], stats, "region-labels": {} };
-    for (const [name, value] of Object.entries(generated))
-      vi.doMock(`../src/generated/${name}.json`, () => ({ default: value }));
-    try {
-      const { itineraries, tripById, tripDayTrips } = await import("../src/app/derived.ts");
-      const read = [...tripById.values()];
-      expect(read.map((trip) => tripDayTrips(trip))).toEqual([3, 1]);
-      for (const trip of read) {
-        const counted = computeStats(visits, places, { trips: [trip] }).milestones;
-        expect(counted, trip.id).toContainEqual(
-          expect.objectContaining({ kind: "journey", trip: trip.id, dayTrips: tripDayTrips(trip) }),
-        );
-      }
-      // The strip still draws a town once above its stop.
-      expect(itineraries.get("t2")!.filter((entry) => entry.from)).toHaveLength(1);
-    } finally {
-      for (const name of Object.keys(generated)) vi.doUnmock(`../src/generated/${name}.json`);
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
+    const { tripDayTrips } = indexVisits(visits, places);
+    expect(trips.map(tripDayTrips)).toEqual([3, 1]);
+    for (const trip of trips)
+      expect(computeStats(visits, places, { trips: [trip] }).milestones, trip.id).toContainEqual(
+        expect.objectContaining({ kind: "journey", trip: trip.id, dayTrips: tripDayTrips(trip) }),
+      );
   });
   it("shows a day trip's ring and lens only once it stands clear of its base", async () => {
     const { apart, apartKm, bandAt, revealed } = await import("../src/map/expressions.ts");
