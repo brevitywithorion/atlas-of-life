@@ -795,12 +795,18 @@ export async function createMap(
     if (previous ? previous.timeline !== state.timeline : state.timeline.through !== null || state.timeline.mode !== "cumulative")
       filter(state.timeline);
     setTheme(state.theme);
-    if (previous?.touring && !state.touring) endTour();
-    const place = state.subject.kind === "place" && !isHome(state.subject.id) ? state.subject.id : null;
-    showFocus(state.preview ?? groupOf(state), place);
     const subject = state.subject;
     const arrived = !previous || previous.subject.kind !== subject.kind ||
       (subject.kind !== "none" && (previous.subject as typeof subject).id !== subject.id);
+    // The page opens on the world by itself; only a later link has to go back to it.
+    const homeward = action?.type === "reset" ||
+      (action?.type === "route" && previous !== null && subject.kind === "none" && state.camera.kind === "home" &&
+        (arrived || previous.camera.kind !== "home" || previous.touring));
+    // What the camera leaves behind on the way home is not a view to put in the address.
+    if (homeward) stopped = false;
+    if (previous?.touring && !state.touring) endTour();
+    const place = state.subject.kind === "place" && !isHome(state.subject.id) ? state.subject.id : null;
+    showFocus(state.preview ?? groupOf(state), place);
     switch (action?.type ?? "route") {
       case "select":
         if (subject.kind === "place") flyToPlace(subject.id);
@@ -816,6 +822,7 @@ export async function createMap(
         else if (subject.kind === "journey" && arrived) frameJourney(subject.id);
         else if (subject.kind === "none" && state.camera.kind === "moved" && (!previous || previous.camera !== state.camera))
           jumpTo(state.camera);
+        else if (homeward) flyHome();
         break;
     }
     if (state.touring && !previous?.touring) startTour();

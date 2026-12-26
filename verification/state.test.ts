@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import {
   escapeTarget,
@@ -12,6 +12,7 @@ import {
 } from "../src/state/atlas-state.ts";
 import { formatHash, parseHash } from "../src/state/router.ts";
 import { createStore } from "../src/state/store.ts";
+import { bindUrl } from "../src/state/url.ts";
 // A small fictional atlas: two places, a home, an ID that needs escaping, and
 // legacy links that carried a longer digest after the current ID.
 const placeIds = ["berlin-2019", "munich-2020", "home-1", "zürich/€-2021"];
@@ -174,9 +175,10 @@ describe("state transitions", () => {
           expect(Math.abs(arrived.camera.lat - state.camera.lat)).toBeLessThanOrEqual(0.00005);
           expect(Math.abs(arrived.camera.lng - state.camera.lng)).toBeLessThanOrEqual(0.00005);
         }
-        // Theme, tour and hover belong to the viewer, not the link.
+        // Theme and hover belong to the viewer, not the link, and a link ends the tour.
         expect(arrived.theme).toBe(elsewhere.theme);
         expect(arrived.preview).toBeNull();
+        expect(arrived.touring).toBe(false);
       }),
       { numRuns: 500 },
     );
@@ -222,5 +224,66 @@ describe("store", () => {
     store.dispatch({ type: "select", id: "munich-2020" });
     expect(seen).toEqual(["a:select", "b:select", "a:togglePanel", "b:togglePanel"]);
     expect(store.getState().panel).toBe("numbers");
+  });
+});
+describe("history", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** The parts of a browser's session history that bindUrl uses. */
+  const open = () => {
+    const entries = [""];
+    let at = 0;
+    let changed = () => {};
+    const hashOf = (url: string) => (url.includes("#") ? url.slice(url.indexOf("#")) : "");
+    vi.stubGlobal("location", { pathname: "/", search: "", get hash() { return entries[at]; } });
+    vi.stubGlobal("history", {
+      pushState: (_data: unknown, _title: string, url: string) => entries.splice(++at, Infinity, hashOf(url)),
+      replaceState: (_data: unknown, _title: string, url: string) => { entries[at] = hashOf(url); },
+    });
+    vi.stubGlobal("window", {
+      addEventListener: (_type: string, listener: () => void) => { changed = listener; },
+      removeEventListener: () => {},
+    });
+    const store = createStore(initialState("dark"), catalog);
+    bindUrl(store);
+    const go = (delta: number) => { at += delta; changed(); return entries[at]; };
+    return { store, entries, go };
+  };
+  it("walks place, World, Back, Back through the place to the opening view", () => {
+    const { store, entries, go } = open();
+    store.dispatch({ type: "select", id: "berlin-2019" });
+    store.dispatch({ type: "reset" });
+    expect(entries).toEqual(["", "#/place/berlin-2019", ""]);
+    expect(go(-1)).toBe("#/place/berlin-2019");
+    expect(store.getState().subject).toEqual({ kind: "place", id: "berlin-2019" });
+    expect(go(-1)).toBe("");
+    expect(isOpeningView(store.getState())).toBe(true);
+    // Going back writes nothing, so Forward still leads on.
+    expect(entries).toEqual(["", "#/place/berlin-2019", ""]);
+  });
+  it("adds an entry for leaving a place or journey however it is left", () => {
+    for (const leave of [{ type: "deselect" }, { type: "escape" }, { type: "playTour" }, { type: "reset" }] as Action[]) {
+      const { store, entries, go } = open();
+      store.dispatch({ type: "focusJourney", id: "trip-2020" });
+      store.dispatch({ type: "moved", camera: { kind: "moved", zoom: 5, lat: 50, lng: 10 } });
+      store.dispatch(leave);
+      expect(entries, leave.type).toHaveLength(3);
+      go(-1);
+      expect(store.getState().subject, leave.type).toEqual({ kind: "journey", id: "trip-2020" });
+      expect(store.getState().touring, leave.type).toBe(false);
+    }
+  });
+  it("replaces the entry for everything that goes nowhere", () => {
+    const { store, entries } = open();
+    store.dispatch({ type: "select", id: "berlin-2019" });
+    for (const action of [
+      { type: "select", id: "berlin-2019" },
+      { type: "togglePanel", panel: "numbers" },
+      { type: "escape" },
+      { type: "filter", through: "2021-05-01", mode: "only" },
+      { type: "moved", camera: { kind: "moved", zoom: 5, lat: 50, lng: 10 } },
+      { type: "chooseTheme", theme: "light" },
+    ] as Action[])
+      store.dispatch(action);
+    expect(entries).toEqual(["", "#/place/berlin-2019?through=2021-05-01&mode=only"]);
   });
 });

@@ -1031,6 +1031,60 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("interaction.back", "correctness", async () => {
+      const problems: string[] = [];
+      // Every flight arrives at once, so the camera can be read after each step.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const camera = async () => {
+        await settle(page);
+        return page.evaluate(() => {
+          const { map } = (window as unknown as AtlasWindow).__atlas;
+          const { lng, lat } = map.getCenter();
+          return { hash: location.hash, zoom: map.getZoom(), lng, lat };
+        });
+      };
+      type Seen = Awaited<ReturnType<typeof camera>>;
+      const expectView = (when: string, found: Seen, wanted: Seen) => {
+        const same = Math.abs(found.zoom - wanted.zoom) < 0.01 &&
+          Math.abs(found.lng - wanted.lng) < 0.01 && Math.abs(found.lat - wanted.lat) < 0.01;
+        if (!same || found.hash !== wanted.hash)
+          problems.push(`${when}: ${JSON.stringify(found)} instead of ${JSON.stringify(wanted)}`);
+      };
+      const back = async () => {
+        await page.evaluate(() => new Promise<void>((resolve) => {
+          addEventListener("hashchange", () => resolve(), { once: true });
+          // An entry that is missing changes nothing; the comparison reports it.
+          setTimeout(resolve, 2000);
+          history.back();
+        }));
+        return camera();
+      };
+      const world = page.getByRole("button", { name: "Back to the world" });
+      await page.goto(url, { waitUntil: "load" });
+      await ready(page);
+      const opening = await camera();
+      await page.evaluate((id) => (window as unknown as AtlasWindow).__atlas.select(id), first);
+      const place = await camera();
+      await world.click();
+      expectView("World", await camera(), opening);
+      expectView("Back to the place", await back(), place);
+      expectView("Back to the opening view", await back(), opening);
+      await page.evaluate((id) => (window as unknown as AtlasWindow).__atlas.select(id), first);
+      await camera();
+      await page.getByRole("button", { name: "Close place label" }).click();
+      const closed = await camera();
+      if (!closed.hash.startsWith("#/view/")) problems.push(`closing left ${closed.hash || "no address"}`);
+      expectView("Back to the closed place", await back(), place);
+      record(
+        "interaction.back",
+        "correctness",
+        problems.length,
+        "problems",
+        0,
+        `Back returns to the view left by World and by closing a place, with address and camera agreeing; problems: ${problems.join("; ") || "none"}.`,
+        "eq",
+      );
+    });
     await run("interaction.caption-clear", "correctness", async () => {
       // A phone upright and on its side, a small one on its side, and a tablet.
       // Reduced motion, so each selection arrives at once.
