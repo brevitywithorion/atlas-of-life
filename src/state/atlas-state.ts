@@ -74,7 +74,7 @@ export function escapeTarget(state: AtlasState): EscapeTarget | null {
 }
 const none: Subject = { kind: "none" };
 const wrapLongitude = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
-const sameSubject = (a: Subject, b: Subject) =>
+export const sameSubject = (a: Subject, b: Subject) =>
   a.kind === b.kind && (a.kind === "none" || a.id === (b as typeof a).id);
 function subjectOf(route: Route, catalog: Catalog): Subject {
   const place = route.place ? catalog.resolvePlace(route.place) : undefined;
@@ -148,7 +148,6 @@ export function transition(state: AtlasState, action: Action, catalog: Catalog):
       const { route } = action;
       const subject = subjectOf(route, catalog);
       const timeline: Timeline = { through: route.through ?? null, mode: route.mode ?? "cumulative" };
-      const navigated = subject.kind !== "none" && !sameSubject(subject, state.subject);
       return {
         ...state,
         subject,
@@ -159,7 +158,8 @@ export function transition(state: AtlasState, action: Action, catalog: Catalog):
             ? state.timeline
             : timeline,
         panel: route.panel ?? "none",
-        touring: navigated ? false : state.touring,
+        // Back, Forward and links go where they say, so none leaves a tour playing.
+        touring: false,
         preview: null,
       };
     }
