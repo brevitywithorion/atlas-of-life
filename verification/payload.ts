@@ -107,41 +107,47 @@ export function payloadViolations(
     true,
     ts.ScriptKind.JS,
   );
-  function walk(node: ts.Node) {
+  /** What a literal in the bundle says; undefined for anything only running it would tell. */
+  function valueOf(node: ts.Node): unknown {
+    if (ts.isParenthesizedExpression(node)) return valueOf(node.expression);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)) {
+      const number = Number(node.operand.text);
+      if (node.operator === ts.SyntaxKind.MinusToken) return -number;
+      if (node.operator === ts.SyntaxKind.ExclamationToken) return !number;
+    }
+    if (ts.isArrayLiteralExpression(node)) return node.elements.map(valueOf);
     if (ts.isObjectLiteralExpression(node)) {
-      const properties = new Map<string, ts.Expression>();
+      const object: Record<string, unknown> = {};
       for (const property of node.properties)
         if (
           ts.isPropertyAssignment(property) &&
           (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
         )
-          properties.set(property.name.text, property.initializer);
-      const keys = [...properties.keys()];
-      if (
-        keys.includes("id") &&
-        keys.includes("label") &&
-        keys.includes("country")
-      ) {
-        const home = isHome(keys);
-        for (const key of keys)
-          if ((home ? homeAllowlist : allowlist)[key] !== true)
-            violations.push(
-              `${filename}:${source.getLineAndCharacterOfPosition(node.pos).line + 1}: shipped ${home ? "home" : "place"} contains forbidden field ${key}`,
-            );
-        const id = properties.get("id")!;
-        const coordinates = properties.get("coordinates");
-        if (ts.isStringLiteral(id) && expected[id.text]) {
-          const actual =
-            coordinates && ts.isArrayLiteralExpression(coordinates)
-              ? coordinates.elements.map((element) =>
-                  Number(element.getText(source)),
-                )
-              : null;
-          if (JSON.stringify(actual) !== JSON.stringify(expected[id.text]))
-            violations.push(
-              `${filename}: emitted JavaScript coordinates for ${id.text} violate publication precision`,
-            );
+          object[property.name.text] = valueOf(property.initializer);
+        else {
+          if (ts.isShorthandPropertyAssignment(property)) object[property.name.text] = undefined;
+          walk(property);
         }
+      return object;
+    }
+    walk(node);
+    return undefined;
+  }
+  function walk(node: ts.Node) {
+    if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node))
+      return inspect(valueOf(node));
+    // Vite writes larger JSON modules as JSON.parse("…"), where no literal shows.
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "JSON.parse") {
+      const [text] = node.arguments;
+      if (text && ts.isStringLiteralLike(text)) {
+        try {
+          inspect(JSON.parse(text.text));
+        } catch {
+          violations.push(`${filename}: JSON.parse of text that is not JSON, which cannot be audited`);
+        }
+        return;
       }
     }
     ts.forEachChild(node, walk);
