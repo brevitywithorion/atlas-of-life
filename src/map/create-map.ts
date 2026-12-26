@@ -6,10 +6,11 @@ import type {
   StyleSpecification,
   GeoJSONSourceSpecification,
   LngLatBoundsLike,
+  VectorTileSource,
 } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
 import { PMTiles, Protocol } from "pmtiles";
-import { archiveSource } from "./archive";
+import { ArchiveSource } from "./archive";
 import styleUrl from "../generated/style.json?url";
 import countriesFineUrl from "../generated/countries-fine.geojson?url";
 import regionsFineUrl from "../generated/regions-fine.geojson?url";
@@ -43,11 +44,15 @@ const archive =
 // Start what the first frame waits on while the style downloads: the worker
 // pool and the archive's header and root directory, which the tile requests share.
 maplibregl.prewarm();
-const archiveTiles = new PMTiles(archiveSource(archive));
-protocol.add(archiveTiles);
-archiveTiles.getHeader().catch(() => {
-  // The map awaits this same request and reports a failure itself.
-});
+/** Opens the archive afresh, replacing an earlier client and any failure it remembers. */
+function openArchive() {
+  const tiles = new PMTiles(new ArchiveSource(archive));
+  protocol.add(tiles);
+  tiles.getHeader().catch(() => {
+    // The map awaits this same request and reports a failure itself.
+  });
+}
+openArchive();
 const ease = (t: number) => t * t * (3 - 2 * t);
 /**
  * The map's handle. What the map lights, filters and flies to follows the
@@ -62,6 +67,8 @@ export type Atlas = {
   select: (id: string) => void;
   reset: () => void;
   zoomBy: (delta: number) => void;
+  /** Loads the basemap again after a failure, keeping the camera and the state. */
+  retry: () => void;
   destroy: () => void;
 };
 declare global {
@@ -87,8 +94,13 @@ export async function createMap(
       status: response.status,
     });
   const style = (await response.json()) as StyleSpecification;
-  for (const source of Object.values(style.sources))
-    if (source.type === "vector") source.url = "pmtiles://" + archive;
+  // More than one source reads the archive; a retry has to reload them all.
+  const archiveSources: string[] = [];
+  for (const [id, source] of Object.entries(style.sources))
+    if (source.type === "vector") {
+      source.url = "pmtiles://" + archive;
+      archiveSources.push(id);
+    }
   style.glyphs = new URL("glyphs/{fontstack}/{range}.pbf", base).href
     .replaceAll("%7B", "{")
     .replaceAll("%7D", "}");
@@ -716,6 +728,11 @@ export async function createMap(
         duration: media.matches ? 0 : 320,
         easing: ease,
       });
+    },
+    retry() {
+      openArchive();
+      for (const id of archiveSources)
+        map.getSource<VectorTileSource>(id)?.setUrl("pmtiles://" + archive);
     },
     destroy() {
       unsubscribe();

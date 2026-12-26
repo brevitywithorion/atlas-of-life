@@ -685,6 +685,45 @@ export async function runtimeChecks(approve = false): Promise<Check[]> {
         "eq",
       );
     });
+    await run("archive.recovery", "correctness", async () => {
+      // The host answers ranges with the whole archive until the viewer tries again.
+      const recovery = await context.newPage();
+      let healthy = false;
+      let refused = 0;
+      await recovery.route("**/*.pmtiles", (route) => {
+        if (healthy) return route.continue();
+        if (route.request().method() === "GET") refused++;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/vnd.pmtiles",
+          body: Buffer.alloc(1_000_000),
+        });
+      });
+      await recovery.goto(url, { waitUntil: "load" });
+      const alert = recovery.getByRole("alert");
+      await alert.waitFor();
+      healthy = true;
+      await recovery.getByRole("button", { name: "Try again" }).click();
+      await alert.waitFor({ state: "detached" });
+      await ready(recovery);
+      // The style reads the archive through two sources; both have to come back.
+      await camera(recovery, [10, 50], 3);
+      const [basemap, overview] = await recovery.evaluate(() => {
+        const features = (window as unknown as AtlasWindow).__atlas.map.queryRenderedFeatures();
+        return ["basemap", "overview"].map((id) => features.filter((feature) => feature.source === id).length);
+      });
+      const alerts = await alert.count();
+      await recovery.close();
+      record(
+        "archive.recovery",
+        "correctness",
+        refused === 3 && basemap! > 0 && overview! > 0 && alerts === 0 ? 0 : 1,
+        "errors",
+        0,
+        `The header was asked for ${refused} times (expected 3) before the page offered "Try again"; afterwards ${basemap} basemap and ${overview} overview features rendered and ${alerts} alerts remained.`,
+        "eq",
+      );
+    });
     await run("a11y.numbers", "a11y", async () => {
       await page.goto(url, { waitUntil: "load" });
       await ready(page);
