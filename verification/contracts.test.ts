@@ -1641,6 +1641,40 @@ describe("patience between attempts", () => {
   });
 });
 describe("service worker", () => {
+  it("is a new worker whenever a file it keeps changes, whatever the file is called", async () => {
+    const { serviceWorkerFor } = await import("../scripts/service-worker.ts");
+    const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const site = mkdtempSync(`${(await import("node:os")).tmpdir()}/atlas-shell-`);
+    try {
+      cpSync("public/fonts", `${site}/fonts`, { recursive: true });
+      for (const folder of ["assets", "icons", "sprites", "tiles", "glyphs/Noto Sans Regular"])
+        mkdirSync(`${site}/${folder}`, { recursive: true });
+      const kept = [
+        "index.html", "favicon.svg", "manifest.webmanifest", "icons/icon-192.png",
+        "sprites/light.json", "glyphs/Noto Sans Regular/0-255.pbf", "assets/index-abc.js",
+      ];
+      for (const file of [...kept, "tiles/basemap.pmtiles", "fonts/OFL.txt"]) writeFileSync(`${site}/${file}`, "aaaa");
+      const before = serviceWorkerFor(site);
+      expect(serviceWorkerFor(site)).toBe(before);
+      expect(before).toContain('"fonts/fraunces.woff2"');
+      expect(before).not.toMatch(/"tiles\/|\.txt"/);
+      // One byte, so neither a name nor a size gives it away.
+      const flip = (file: string) => {
+        const original = readFileSync(`${site}/${file}`);
+        const changed = Buffer.from(original);
+        changed[changed.length - 1] ^= 1;
+        writeFileSync(`${site}/${file}`, changed);
+        const worker = serviceWorkerFor(site);
+        writeFileSync(`${site}/${file}`, original);
+        return worker;
+      };
+      for (const file of ["fonts/fraunces.woff2", ...kept]) expect(flip(file), file).not.toBe(before);
+      // What the worker never keeps does not make every visitor fetch the shell again.
+      for (const file of ["tiles/basemap.pmtiles", "fonts/OFL.txt"]) expect(flip(file), file).toBe(before);
+    } finally {
+      rmSync(site, { recursive: true, force: true });
+    }
+  });
   it("answers remote archive requests itself, and leaves other hosts alone", async () => {
     const { serviceWorkerSource } = await import("../scripts/service-worker.ts");
     const listeners: Record<string, (event: unknown) => void> = {};

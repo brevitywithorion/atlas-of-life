@@ -1,9 +1,9 @@
 import { defineConfig, loadEnv } from "vite";
 import { visualizer } from "rollup-plugin-visualizer";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join, relative } from "node:path";
-import { serviceWorkerSource } from "./scripts/service-worker.ts";
+import { join } from "node:path";
+import { serviceWorkerFor } from "./scripts/service-worker.ts";
 import { themeBootSource } from "./src/theme.ts";
 // MapLibre is ES modules whose page half and worker import one shared chunk.
 // Bundling each half would ship that chunk twice, so the three files are served
@@ -28,13 +28,6 @@ const maplibreDirectory = `assets/maplibre-${createHash("sha256")
   .update(maplibreFiles.map((file) => maplibreSources[file]).join("\n"))
   .digest("hex")
   .slice(0, 8)}`;
-const walk = (dir: string): string[] =>
-  existsSync(dir)
-    ? readdirSync(dir).flatMap((name) => {
-        const p = join(dir, name);
-        return statSync(p).isDirectory() ? walk(p) : [p];
-      })
-    : [];
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const remote =
@@ -186,31 +179,7 @@ export default defineConfig(({ mode }) => {
         apply: "build",
         enforce: "post",
         closeBundle() {
-          // Precache the shell: page, hashed assets, fonts, sprites, glyph ranges, icons.
-          // Tiles are never precached; a saved archive is served by range from its own cache.
-          const files = walk("dist")
-            .map((file) => relative("dist", file).split("\\").join("/"))
-            .filter(
-              (file) =>
-                file.startsWith("assets/") ||
-                file.startsWith("fonts/") ||
-                file.startsWith("sprites/") ||
-                file.startsWith("glyphs/Noto Sans Regular/") ||
-                // The home label and journey stop numbers use the Latin range of these faces.
-                file === "glyphs/Noto Sans Italic/0-255.pbf" ||
-                file === "glyphs/Noto Sans Medium/0-255.pbf" ||
-                file.startsWith("icons/") ||
-                ["favicon.svg", "manifest.webmanifest"].includes(file),
-            )
-            .filter((file) => !file.endsWith(".txt"))
-            .sort();
-          const precache = ["./", ...files];
-          const version = createHash("sha256")
-            .update(precache.join("\n"))
-            .update(existsSync("dist/index.html") ? statSync("dist/index.html").size.toString() : "")
-            .digest("hex")
-            .slice(0, 12);
-          writeFileSync("dist/sw.js", serviceWorkerSource(precache, version));
+          writeFileSync("dist/sw.js", serviceWorkerFor("dist"));
         },
       },
       ...(env.ANALYZE
