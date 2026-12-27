@@ -1151,6 +1151,37 @@ describe("day trips", () => {
       payloadViolations("visits.json", JSON.stringify([{ ...visits[1], base: "x" }])),
     ).toHaveLength(1);
   });
+  it("counts a journey's day trips the same in its caption and in the numbers", async () => {
+    const { computeStats } = await import("../scripts/stats.ts");
+    const { publicVisit } = await import("../scripts/config.ts");
+    const { indexVisits } = await import("../src/map/visit-index.ts");
+    const town = (city: string, lng: number) => ({ label: city, country: "DE", city, coordinates: [lng, 54] as [number, number] });
+    // Two days out to one town, a base returned to, and a day out from elsewhere.
+    const resolved = [
+      { id: "a", ...town("Ahlbeck", 14.2), dateRange: ["2026-08-01", "2026-08-06"] as [string, string] },
+      { id: "s1", ...town("Usedom", 13.9), date: "2026-08-03", from: "Ahlbeck" },
+      { id: "s2", ...town("Usedom", 13.9), date: "2026-08-05", from: "Ahlbeck" },
+      { id: "r", ...town("Rostock", 12.1), dateRange: ["2026-08-06", "2026-08-08"] as [string, string] },
+      { id: "a2", ...town("Ahlbeck", 14.2), dateRange: ["2026-08-08", "2026-08-12"] as [string, string] },
+      { id: "s3", ...town("Usedom", 13.9), date: "2026-08-10", from: "Ahlbeck" },
+      { id: "l", ...town("Lübeck", 10.7), dateRange: ["2027-05-01", "2027-05-04"] as [string, string] },
+      { id: "w", ...town("Wismar", 11.5), date: "2027-05-02", from: "Lübeck" },
+      { id: "k", ...town("Kiel", 10.1), dateRange: ["2027-05-04", "2027-05-06"] as [string, string] },
+    ];
+    const places = collapseVisits(resolved);
+    const idOf = (city?: string) => places.find((place) => place.city === city)!.id;
+    const visits = resolved.map((visit) => publicVisit({ ...visit, from: "from" in visit ? idOf(visit.from) : undefined }));
+    const trips = [
+      { id: "t1", label: "One", start: "2026-08-01", end: "2026-08-12", stops: ["Ahlbeck", "Rostock", "Ahlbeck"].map(idOf) },
+      { id: "t2", label: "Two", start: "2027-05-01", end: "2027-05-06", stops: ["Lübeck", "Kiel"].map(idOf) },
+    ];
+    const { tripDayTrips } = indexVisits(visits, places);
+    expect(trips.map(tripDayTrips)).toEqual([3, 1]);
+    for (const trip of trips)
+      expect(computeStats(visits, places, { trips: [trip] }).milestones, trip.id).toContainEqual(
+        expect.objectContaining({ kind: "journey", trip: trip.id, dayTrips: tripDayTrips(trip) }),
+      );
+  });
   it("shows a day trip's ring and lens only once it stands clear of its base", async () => {
     const { apart, apartKm, bandAt, revealed } = await import("../src/map/expressions.ts");
     expect(bandAt(bands.focus, 0)).toBe(0);

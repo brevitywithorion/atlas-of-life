@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
-import { places, trips, visitsByPlace, type PublicVisit } from "../map/data";
+import { places, tripDayTrips, trips, visitsByPlace, type PublicVisit } from "../map/data";
 import { captionGeography } from "../map/caption";
 import { nights } from "../map/time";
 import { useAtlas, useStore } from "../state/store";
@@ -14,7 +14,6 @@ import {
   roundTrip,
   stopNights,
   tripByPlace,
-  tripDayTrips,
   tripVia,
   viaPlaces,
 } from "./derived";

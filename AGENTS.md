@@ -48,6 +48,7 @@ src/                  Browser application.
   map/archive.ts        The PMTiles source: asks again after a dropped or misread range.
   map/patience.ts       Pauses between attempts, cut short when the browser is back online.
   map/time.ts           Timeline predicate and dateBounds (shared with scripts/config.ts).
+  map/visit-index.ts    Visits by place and by base, and day trips per journey; apart from data.ts so tests need no generated files.
   map/tour.ts           In-app tour; shares shots with the recorder.
   map/text.ts           Diacritic folding and slugs (shared with authoring).
   map/offline.ts        Opt-in offline archive storage.

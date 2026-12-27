@@ -2,7 +2,7 @@ import placesData from "../generated/places.json";
 import visitsData from "../generated/visits.json";
 import tripsData from "../generated/trips.json";
 import homeData from "../generated/home.json";
-import { placeKey } from "./place-key";
+import { indexVisits } from "./visit-index";
 /**
  * The published atlas as the page reads it: places, visits, journeys and
  * homes with their indexes. Kept apart from the map so the page can render
@@ -56,30 +56,7 @@ export const places = placesData as Place[];
 export const homes = homeData as Home[];
 export const visits = visitsData as PublicVisit[];
 export const trips = tripsData as Trip[];
-export const visitsByPlace = new Map<string, PublicVisit[]>();
-export const placeByVisit = new Map<string, Place>();
-/** Day-trip visits by the place or home they were made from, in date order. */
-export const dayTripsByBase = new Map<string, PublicVisit[]>();
-const placeByKey = new Map(places.map((place) => [placeKey(place), place]));
-for (const visit of visits) {
-  if (!visit.visitCount) continue;
-  const place = placeByKey.get(placeKey(visit));
-  if (place) {
-    let group = visitsByPlace.get(place.id);
-    if (!group) {
-      group = [];
-      visitsByPlace.set(place.id, group);
-    }
-    group.push(visit);
-    placeByVisit.set(visit.id, place);
-  }
-}
-for (const visit of [...visits].sort((a, b) =>
-  (a.date ?? a.dateRange?.[0] ?? "").localeCompare(b.date ?? b.dateRange?.[0] ?? ""),
-)) {
-  if (!visit.from || !placeByVisit.has(visit.id)) continue;
-  dayTripsByBase.set(visit.from, [...(dayTripsByBase.get(visit.from) ?? []), visit]);
-}
+export const { visitsByPlace, placeByVisit, dayTripsByBase, tripDayTrips } = indexVisits(visits, places);
 /** The expected error for a tile outside the archive's detail windows. */
 export const isMissingTile = (error: { message: string }) =>
   error.message === "Tile not found.";

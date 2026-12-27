@@ -3,6 +3,7 @@ import {
   homes,
   placeByVisit,
   places,
+  tripDayTrips,
   trips,
   visits,
   visitsByPlace,
@@ -89,8 +90,6 @@ for (const trip of trips)
   itineraries.get(trip.id)!.forEach((entry, index) => {
     if (!tripByPlace.has(entry.id)) tripByPlace.set(entry.id, { trip, index });
   });
-export const tripDayTrips = (trip: JourneyRecord) =>
-  itineraries.get(trip.id)!.filter((entry) => entry.from).length;
 export const tripVia = (trip: JourneyRecord) =>
   itineraries.get(trip.id)!.filter((entry) => entry.between).length;
 /** Whether the place was only ever seen on day trips or passed on the way: visited, never slept in. */
