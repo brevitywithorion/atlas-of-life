@@ -1463,6 +1463,16 @@ export default config;
     expect(rows[1].line).toBe(4);
     expect(visitFromRow(rows[1])).toEqual({ country: "GR", city: "Kalamos", date: "2025-05-03", label: "plain" });
   });
+  it("keeps a quote inside a plain CSV value from joining rows", async () => {
+    const { parseCsv } = await import("../scripts/authoring.ts");
+    const rows = parseCsv('country,city,start,label\nDE,Berlin,2025-05-01,Room 5" north\nGR,Kalamos,2025-05-03,\nPL,Gdansk,2025-05-05,Room 7" south\n');
+    expect(rows.map((row) => row.line)).toEqual([2, 3, 4]);
+    expect(rows.map((row) => row.fields.label)).toEqual(['Room 5" north', "", 'Room 7" south']);
+  });
+  it("refuses a CSV whose quoted field is never closed", async () => {
+    const { parseCsv } = await import("../scripts/authoring.ts");
+    expect(() => parseCsv('country,city,start,label\nDE,Berlin,2025-05-01,"Spring\nGR,Kalamos,2025-05-03,\nPL,Gdansk,2025-05-05,\n')).toThrow(/line 2/);
+  });
   it("names the columns found when a required CSV column is missing", async () => {
     const { parseCsv, visitFromRow } = await import("../scripts/authoring.ts");
     const rows = parseCsv("country\tcity\tstart\nDE\tBerlin\t2025-05-01\n");

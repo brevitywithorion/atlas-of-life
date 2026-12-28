@@ -184,7 +184,9 @@ export function parseCsv(text: string): CsvRow[] {
         if (char === "\n") line++;
         field += char;
       }
-    } else if (char === '"') quoted = true;
+    } else if (char === '"' && field.trim() === "") quoted = true;
+    // A quote after other text, as in 5" north, is an ordinary character.
+    else if (char === '"') field += char;
     else if (char === delimiter) {
       values.push(field);
       field = "";
@@ -197,6 +199,7 @@ export function parseCsv(text: string): CsvRow[] {
       recordLine = line;
     } else field += char;
   }
+  if (quoted) throw new Error(`line ${recordLine}: quoted field is never closed`);
   if (field !== "" || values.length) {
     values.push(field);
     records.push({ line: recordLine, values });
