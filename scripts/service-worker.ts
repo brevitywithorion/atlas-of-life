@@ -1,3 +1,41 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+/**
+ * The shell a visit needs without a network: page, hashed assets, fonts,
+ * sprites, glyph ranges and icons. Tiles are never precached; a saved archive
+ * is served by range from its own cache.
+ */
+const inShell = (file: string) =>
+  !file.endsWith(".txt") &&
+  (file.startsWith("assets/") ||
+    file.startsWith("fonts/") ||
+    file.startsWith("sprites/") ||
+    file.startsWith("glyphs/Noto Sans Regular/") ||
+    // The home label and journey stop numbers use the Latin range of these faces.
+    file === "glyphs/Noto Sans Italic/0-255.pbf" ||
+    file === "glyphs/Noto Sans Medium/0-255.pbf" ||
+    file.startsWith("icons/") ||
+    file === "favicon.svg" ||
+    file === "manifest.webmanifest");
+/**
+ * The worker for a built site. Its version covers the contents of everything
+ * it precaches: a font or an icon keeps its name when it changes, and a browser
+ * that sees the same worker keeps answering from its old cache.
+ */
+export function serviceWorkerFor(directory: string): string {
+  const files = readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name)).split("\\").join("/"))
+    .filter(inShell)
+    .sort();
+  const version = createHash("sha256");
+  for (const file of ["index.html", ...files]) {
+    const contents = readFileSync(join(directory, file));
+    version.update(`${file}\n${contents.length}\n`).update(contents);
+  }
+  return serviceWorkerSource(["./", ...files], version.digest("hex").slice(0, 12));
+}
 /**
  * Emits dist/sw.js: precache of the app shell, cache-first for hashed assets,
  * navigation fallback to the cached page, and 206 answers for a saved archive.
