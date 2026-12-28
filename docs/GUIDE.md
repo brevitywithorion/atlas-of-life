@@ -43,7 +43,7 @@ npm run add -- DE Potsdam 2025-03-01 --day-trip
 npm run import -- file.csv
 ```
 
-Both validate, append, geocode and print the resolved point. A single date inside a stay is a day trip from that stay on its own, and one on the day a stay ends and the next begins is a stop on the way; `--day-trip` is for a day out from home or on a stay's first or last day, `--via` for a stop on the way with a night spent in transit. If you edit by hand, run `NOMINATIM_CONTACT=you@example.org npm run geocode` for new cities, then `npm run build`. Commit the config, the geocache and `data/sources.json`. Set your home once with `home: { country: "DE", city: "Berlin", since: "2024-04-25" }`; journeys start and end there. See [data authoring](DATA.md) for identity, precision, home, journeys and day trips.
+Both validate, geocode, append and print the resolved point; if a place cannot be found, no visit is added. A single date inside a stay is a day trip from that stay on its own, and one on the day a stay ends and the next begins is a stop on the way; `--day-trip` is for a day out from home or on a stay's first or last day, `--via` for a stop on the way with a night spent in transit. If you edit by hand, run `NOMINATIM_CONTACT=you@example.org npm run geocode` for new cities, then `npm run build`. Commit the config, the geocache and `data/sources.json`. Set your home once with `home: { country: "DE", city: "Berlin", since: "2024-04-25" }`; journeys start and end there. See [data authoring](DATA.md) for identity, precision, home, journeys and day trips.
 
 ## Record a tour
 

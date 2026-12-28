@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -15,7 +15,32 @@ import {
   type Visit,
 } from "./config.ts";
 
-const cachePath = new URL("../data/geocache.json", import.meta.url);
+export const cachePath = fileURLToPath(new URL("../data/geocache.json", import.meta.url));
+/** Replaces a file in one step, so an interrupted run leaves the old one whole. */
+export async function replaceFile(path: string, text: string): Promise<void> {
+  const draft = `${path}.${process.pid}.tmp`;
+  try {
+    await writeFile(draft, text);
+    await rename(draft, path);
+  } catch (error) {
+    await rm(draft, { force: true });
+    throw error;
+  }
+}
+export async function readCache(path: string): Promise<Cache> {
+  try {
+    return cacheSchema.parse(JSON.parse(await readFile(path, "utf8")));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
+    throw error;
+  }
+}
+/** Sorted by key, so a new entry is one hunk in the diff. */
+export const writeCache = (path: string, cache: Cache): Promise<void> =>
+  replaceFile(
+    path,
+    `${JSON.stringify(Object.fromEntries(Object.entries(cache).sort(([a], [b]) => a.localeCompare(b))), null, 2)}\n`,
+  );
 const resultSchema = z.object({
   lat: z.string(),
   lon: z.string(),
@@ -68,10 +93,14 @@ function ambiguity(visit: Visit, reason: string): never {
   );
 }
 
-// Explicit author action only. Builds import config.ts, never this network-capable module.
+/**
+ * Explicit author action only. Builds import config.ts, never this network-capable module.
+ * `save` runs after every new result, so a later failure never asks Nominatim twice.
+ */
 export async function geocodeConfig(
   config: ValidatedConfig,
   cache: Cache,
+  save?: (cache: Cache) => Promise<void>,
 ): Promise<Cache> {
   let lastRequest = 0;
   async function lookup(visit: Visit, kind: QueryKind): Promise<Cache[string]> {
@@ -116,7 +145,7 @@ export async function geocodeConfig(
     });
     if (!response.ok)
       throw new Error(
-        `geocoding ${visit.id}: Nominatim HTTP ${response.status}; cache was not changed`,
+        `geocoding ${visit.id}: Nominatim HTTP ${response.status}`,
       );
     const candidates = z
       .array(resultSchema)
@@ -186,6 +215,9 @@ export async function geocodeConfig(
       Number(chosen.lat),
     ];
     const region = regionCode(chosen);
+    // A saved entry is never asked for again, so one the build would refuse stays out.
+    if (region && !region.startsWith(`${visit.country}-`))
+      ambiguity(visit, `the result lies in ${region}, outside ${visit.country}`);
     const city = cityName(chosen);
     const entry: Cache[string] = {
       coordinates,
@@ -198,6 +230,7 @@ export async function geocodeConfig(
     // Validate upstream coordinates and codes before they can enter the warm cache.
     cacheSchema.parse({ [key]: entry });
     cache[key] = entry;
+    await save?.(cache);
     return entry;
   }
   for (const visit of config.visits) {
@@ -234,21 +267,10 @@ export async function geocodeConfig(
 }
 async function main(): Promise<void> {
   const config = validateConfig(authoredConfig);
-  let cache: Cache;
-  try {
-    cache = cacheSchema.parse(
-      JSON.parse(await readFile(cachePath, "utf8")) as unknown,
-    );
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      cache = {};
-    else throw error;
-  }
-  await geocodeConfig(config, cache);
-  const sorted = Object.fromEntries(
-    Object.entries(cache).sort(([a], [b]) => a.localeCompare(b)),
-  );
-  await writeFile(cachePath, `${JSON.stringify(sorted, null, 2)}\n`);
+  const cache = await readCache(cachePath);
+  const save = (found: Cache) => writeCache(cachePath, found);
+  await geocodeConfig(config, cache, save);
+  await save(cache);
   console.log(
     `Geocache ready: ${Object.keys(cache).length} entries. Normal builds remain offline.`,
   );
