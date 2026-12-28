@@ -1,43 +1,45 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import authoredConfig from "../data/visits.ts";
-import { buildQuery, cacheSchema, queryKey, validateConfig, type Cache } from "./config.ts";
-import { geocodeConfig } from "./geocode.ts";
+import { buildQuery, queryKey, validateConfig } from "./config.ts";
+import { cachePath, geocodeConfig, readCache, replaceFile, writeCache } from "./geocode.ts";
 import { duplicateOf, insertVisit, parseVisitArgs, type AuthoredVisit } from "./authoring.ts";
 
 export const configPath = fileURLToPath(new URL("../data/visits.ts", import.meta.url));
-export const cachePath = fileURLToPath(new URL("../data/geocache.json", import.meta.url));
 
-/** Appends the visits to data/visits.ts, then warms the geocache for them. */
+/**
+ * Finds the visits' coordinates, then appends them to data/visits.ts. A place
+ * that cannot be found leaves data/visits.ts as it was, so the build still
+ * works and the same command can be run again.
+ */
 export async function commitVisits(
   visits: AuthoredVisit[],
   options: { dryRun: boolean; geocode: boolean },
+  { config: visitsFile, cache: cacheFile, authored } = { config: configPath, cache: cachePath, authored: authoredConfig },
 ): Promise<void> {
-  let source = await readFile(configPath, "utf8");
-  for (const visit of visits) source = insertVisit(source, visit);
+  const extended = async () => visits.reduce(insertVisit, await readFile(visitsFile, "utf8"));
+  const source = await extended();
+  const config = validateConfig({ ...authored, visits: [...authored.visits, ...visits] });
   if (options.dryRun) {
     console.log(source.slice(source.length - Math.min(source.length, 600 + 200 * visits.length)));
     console.log("Dry run: data/visits.ts unchanged.");
     return;
   }
-  await writeFile(configPath, source);
+  const cache = options.geocode ? await readCache(cacheFile) : {};
+  if (options.geocode)
+    await geocodeConfig(config, cache, (found) => writeCache(cacheFile, found)).catch((error: unknown) => {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\nNothing was added to data/visits.ts. Places already found are kept, so running the command again continues from here.`,
+        { cause: error },
+      );
+    });
+  // Read again: a long import leaves time to edit the file by hand meanwhile.
+  await replaceFile(visitsFile, await extended());
   console.log(`Added ${visits.length} ${visits.length === 1 ? "visit" : "visits"} to data/visits.ts`);
   if (!options.geocode) {
     console.log("Skipped geocoding; run NOMINATIM_CONTACT=you@example.org npm run geocode before building.");
     return;
   }
-  let cache: Cache = {};
-  try {
-    cache = cacheSchema.parse(JSON.parse(await readFile(cachePath, "utf8")));
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-  }
-  const config = validateConfig({ ...authoredConfig, visits: [...authoredConfig.visits, ...visits] });
-  await geocodeConfig(config, cache);
-  await writeFile(
-    cachePath,
-    `${JSON.stringify(Object.fromEntries(Object.entries(cache).sort(([a], [b]) => a.localeCompare(b))), null, 2)}\n`,
-  );
   for (const visit of config.visits.slice(-visits.length)) {
     const entry = cache[queryKey(buildQuery(visit, "city"))];
     console.log(

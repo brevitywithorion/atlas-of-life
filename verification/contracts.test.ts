@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import ts from "typescript";
 import fc from "fast-check";
 import {
@@ -222,6 +225,75 @@ describe("settlement geocoding", () => {
     await expect(geocodeConfig(config, {})).rejects.toThrow(
       /multiple settlements match the requested name/,
     );
+  });
+});
+describe("adding visits", () => {
+  let folder: string;
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "atlas-add-"));
+    await writeFile(join(folder, "visits.ts"), source);
+    await writeFile(join(folder, "geocache.json"), "{}\n");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await rm(folder, { recursive: true, force: true });
+  });
+  const source = "const config = {\n  visits: [\n  ],\n};\nexport default config;\n";
+  const visits = ["Kalamos", "Nowhere"].map((city) => ({ country: "GR", city, date: "2025-04-27" }));
+  const add = async (added: typeof visits, geocode = true) => {
+    const { commitVisits } = await import("../scripts/add.ts");
+    const files = { config: join(folder, "visits.ts"), cache: join(folder, "geocache.json"), authored: { visits: [] } };
+    await commitVisits(added, { dryRun: false, geocode }, files);
+  };
+  const authored = () => readFile(join(folder, "visits.ts"), "utf8");
+  const cachedCities = async () =>
+    Object.values(JSON.parse(await readFile(join(folder, "geocache.json"), "utf8")) as Cache).map((entry) => entry.city);
+  /** Knows Kalamos and nothing else, unless told where else it lies. */
+  const nominatim = (region = "GR-I") =>
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const known = new URL(String(url)).searchParams.get("q") === "Kalamos";
+      const village = {
+        lat: "38.28",
+        lon: "23.86",
+        name: "Kalamos",
+        addresstype: "village",
+        display_name: "Kalamos, Greece",
+        address: { country_code: "gr", village: "Kalamos", "ISO3166-2-lvl4": region },
+      };
+      return new Response(JSON.stringify(known ? [village] : []));
+    });
+  it("changes nothing without a contact", async () => {
+    vi.stubEnv("NOMINATIM_CONTACT", "");
+    const fetched = nominatim();
+    await expect(add(visits)).rejects.toThrow(/Set NOMINATIM_CONTACT[^]*Nothing was added/);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(await authored()).toBe(source);
+    expect(await cachedCities()).toEqual([]);
+  });
+  it("keeps the places found before a failure and asks for them only once", async () => {
+    vi.stubEnv("NOMINATIM_CONTACT", "https://example.com/contact");
+    const fetched = nominatim();
+    await expect(add(visits)).rejects.toThrow(/no settlement with the requested name/);
+    expect(await authored()).toBe(source);
+    expect(await cachedCities()).toEqual(["Kalamos"]);
+    expect((await readdir(folder)).sort()).toEqual(["geocache.json", "visits.ts"]);
+    await add(visits.slice(0, 1));
+    expect(fetched).toHaveBeenCalledTimes(2);
+    expect(await authored()).toContain('city: "Kalamos"');
+  });
+  it("does not save a result that the build would refuse", async () => {
+    vi.stubEnv("NOMINATIM_CONTACT", "https://example.com/contact");
+    nominatim("TR-35");
+    await expect(add(visits.slice(0, 1))).rejects.toThrow(/lies in TR-35, outside GR/);
+    expect(await cachedCities()).toEqual([]);
+  });
+  it("adds without geocoding when asked to", async () => {
+    const fetched = nominatim();
+    await add(visits, false);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(await authored()).toContain('city: "Nowhere"');
   });
 });
 describe("authored config corpus", () => {
