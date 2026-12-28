@@ -1473,6 +1473,15 @@ export default config;
     const { parseCsv } = await import("../scripts/authoring.ts");
     expect(() => parseCsv('country,city,start,label\nDE,Berlin,2025-05-01,"Spring\nGR,Kalamos,2025-05-03,\nPL,Gdansk,2025-05-05,\n')).toThrow(/line 2/);
   });
+  it("refuses a CSV whose unclosed quote is closed by a later quoted value", async () => {
+    const { parseCsv } = await import("../scripts/authoring.ts");
+    expect(() => parseCsv('country,city,start,label\nDE,Berlin,2025-05-01,"Spring\nGR,Kalamos,2025-05-03,"Summer"\nPL,Gdansk,2025-05-05,\n')).toThrow(/line 2/);
+  });
+  it("allows spaces after a closing CSV quote", async () => {
+    const { parseCsv } = await import("../scripts/authoring.ts");
+    const rows = parseCsv('country,city,start,label\nDE,"Berlin" ,2025-05-01,"Spring"  \nGR,Kalamos,2025-05-03,"Summer"');
+    expect(rows.map((row) => [row.fields.city, row.fields.label])).toEqual([["Berlin", "Spring"], ["Kalamos", "Summer"]]);
+  });
   it("names the columns found when a required CSV column is missing", async () => {
     const { parseCsv, visitFromRow } = await import("../scripts/authoring.ts");
     const rows = parseCsv("country\tcity\tstart\nDE\tBerlin\t2025-05-01\n");

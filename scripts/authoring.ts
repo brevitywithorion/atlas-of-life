@@ -179,8 +179,16 @@ export function parseCsv(text: string): CsvRow[] {
       if (char === '"' && source[i + 1] === '"') {
         field += '"';
         i++;
-      } else if (char === '"') quoted = false;
-      else {
+      } else if (char === '"') {
+        quoted = false;
+        // After a closing quote only spaces, the delimiter, a line break or the end of the file may follow.
+        let next = i + 1;
+        while (source[next] === " " || source[next] === "\t") next++;
+        const after = source[next];
+        if (after !== undefined && after !== delimiter && after !== "\n") {
+          throw new Error(`line ${recordLine}: unexpected text after a closing quotation mark`);
+        }
+      } else {
         if (char === "\n") line++;
         field += char;
       }
