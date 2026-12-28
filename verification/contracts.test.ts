@@ -1506,6 +1506,34 @@ export default config;
     for (const text of [result, empty, noComma])
       expect(() => validateConfig(evalConfig(text))).not.toThrow();
   });
+  it("keeps comments between the last visit and the closing bracket", async () => {
+    const { insertVisit, formatVisit } = await import("../scripts/authoring.ts");
+    const visit = { country: "FR", city: "Paris", date: "2026-05-14" };
+    const comment = fc.constantFrom("// my note", "// TODO", "/* block */", "// Grüße, 東京");
+    // Text that may sit between the last element and the closing bracket's line.
+    const gap = fc.oneof(
+      fc.constant(""),
+      comment.map((c) => ` ${c}`),
+      fc.array(comment, { minLength: 1, maxLength: 3 }).map((cs) => cs.map((c) => `\n    ${c}`).join("")),
+    );
+    fc.assert(
+      fc.property(gap, fc.boolean(), fc.boolean(), (between, trailingComma, crlf) => {
+        const base = trailingComma ? source : source.replace("    },\n  ],", "    }\n  ],");
+        const marker = trailingComma ? "    },\n  ]," : "    }\n  ],";
+        let input = base.replace(marker, marker.replace("\n  ],", `${between}\n  ],`));
+        if (crlf) input = input.replace(/\n/g, "\r\n");
+        const out = insertVisit(input, visit);
+        const eol = crlf ? "\r\n" : "\n";
+        const inserted = `${eol}${formatVisit(visit).replace(/\n/g, eol)}`;
+        expect(out.split(inserted)).toHaveLength(2);
+        const restored = out.replace(inserted, "");
+        if (trailingComma) expect(restored).toBe(input);
+        // Without a trailing comma one comma is added after the last element; every other byte stays.
+        else expect(restored.replace(`    },${crlf ? between.replace(/\n/g, "\r\n") : between}`, `    }${crlf ? between.replace(/\n/g, "\r\n") : between}`)).toBe(input);
+        expect(() => validateConfig(evalConfig(out))).not.toThrow();
+      }),
+    );
+  });
   it("refuses duplicates by country, folded city and dates", async () => {
     const { duplicateOf } = await import("../scripts/authoring.ts");
     const config = { visits: [{ country: "SE", city: "Ödsmål", dateRange: ["2025-06-18", "2025-06-24"] as [string, string] }] };

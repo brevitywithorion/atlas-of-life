@@ -146,6 +146,12 @@ export function insertVisit(source: string, visit: AuthoredVisit): string {
   const comma = afterLast.match(/^\s*,/);
   if (comma) cursor += comma[0].length;
   head = comma ? source.slice(0, cursor) : `${source.slice(0, cursor)},`;
+  if (lineStart > cursor) {
+    // The bracket is on its own line: keep everything between the last element and that line (comments included).
+    const eol = lineStart >= 2 && source[lineStart - 2] === "\r" ? "\r\n" : "\n";
+    return `${head}${source.slice(cursor, lineStart)}${formatVisit(visit, indent).replace(/\n/g, eol)}${eol}${source.slice(lineStart)}`;
+  }
+  // The bracket shares a line with the last element.
   return `${head}\n${formatVisit(visit, indent)}${source.slice(lineStart - 1, lineStart)}${source.slice(lineStart)}`;
 }
 
